@@ -13,6 +13,12 @@ from .settings import load_settings, save_settings
 
 # Newest first. Keep in step with packaging/release-notes.txt and the Store listing's "What's new".
 NOTES: Dict[str, List[str]] = {
+    "1.4.5": [
+        "The Guide on the TV now goes up to two weeks ahead: ▶ past the last show in a row brings up the next 6 hours, and ◀ past the first comes back.",
+        "Exports in the Original format keep the broadcast's Dolby Digital sound exactly as recorded. Smaller exports still convert it for phones and browsers.",
+        "Fixed: captions from the show you watched before could appear among the next show's, or two sets of captions could show at once (after a pause, for example), until CC was turned off and on.",
+        "Fixed: on a Fire TV or Google TV, Downloader couldn't fetch the TabloView app from your PC's address with /app; it went back to the address screen.",
+    ],
     "1.4.4": [
         "Watching the same live channel on two devices (a TV and a PC, say) now uses one tuner instead of two: the second joins the first's stream, and the tuner is freed when the last one stops.",
         "What did they say? W goes back 10 seconds with captions on for 15 seconds; on the TV, it's the ◀◀ 10 s + CC button.",
