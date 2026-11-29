@@ -562,6 +562,11 @@ button.tuner-pill:hover { border-color: var(--border-strong); color: var(--text)
 .epg-ch:hover { background: var(--surface-2); }
 /* More's note and group picker: they stay put while the guide scrolls sideways (to now) */
 .epg-top { position: sticky; left: 0; }
+/* No internet: say so, and grey out the streaming channels (they come over it) */
+.offline-note { display: flex; align-items: center; gap: 8px; margin: 8px 12px; padding: 8px 12px; border-radius: var(--radius);
+  background: var(--warn-soft); border: 1px solid rgba(242, 184, 75, 0.35); color: var(--text); font-size: 13px; }
+.offline-note svg { color: var(--warn); flex-shrink: 0; }
+.epg-row.off .epg-ch, .epg-row.off .epg-track, .onnow-card.off { opacity: 0.45; }
 .epg-ch-logo { width: 44px; height: 28px; object-fit: contain; flex-shrink: 0; }
 .epg-ch-logo-fallback { width: 44px; height: 28px; border-radius: 5px; background: var(--surface-3); display: grid; place-items: center; font-size: 10px; font-weight: 700; color: var(--text-2); flex-shrink: 0; overflow: hidden; }
 .epg-ch-info { min-width: 0; flex: 1; }

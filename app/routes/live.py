@@ -25,6 +25,42 @@ from tablo_api.client import TabloChannel
 
 router = APIRouter(prefix="/api/live", tags=["Live TV"])
 
+# Is Tablo's cloud reachable (is the internet up)? Asked at most every CLOUD_CHECK_SECONDS while Live
+# TV or the Guide is open. While it isn't, the kept lineup and listings are used without waiting on
+# the cloud, the pages say so, and streaming channels (which come over the internet) can't be tuned
+_cloud = {"offline": False, "checked": 0.0}
+_cloud_lock = asyncio.Lock()
+CLOUD_CHECK_SECONDS = 30
+NO_INTERNET_MESSAGE = ("There's no internet connection, and streaming channels come over the internet. "
+                       "Antenna channels still play.")
+
+
+async def cloud_offline() -> bool:
+    if time.time() - _cloud["checked"] < CLOUD_CHECK_SECONDS:
+        return _cloud["offline"]
+    async with _cloud_lock:
+        if time.time() - _cloud["checked"] >= CLOUD_CHECK_SECONDS:
+            # Its own connection (the shared one can be queued behind startup's requests), and only
+            # not getting through counts: a slow answer is still an answer
+            try:
+                async with httpx.AsyncClient(timeout=httpx.Timeout(10, connect=6)) as http:
+                    await http.head(tc._CLOUD_HOST)  # any answer will do
+                offline = False
+            except (httpx.ConnectError, httpx.ConnectTimeout) as e:
+                offline = True
+                if not _cloud["offline"]:
+                    print(f"[LiveTV] Can't reach Tablo's cloud: {e!r}")
+            except httpx.HTTPError:
+                offline = False
+            if offline != _cloud["offline"]:
+                print(f"[LiveTV] {'No internet: using the kept channel lineup' if offline else 'The internet is back'}")
+                if not offline:  # fresh listings now
+                    _cloud_grid_days.clear()
+                    _cloud_channels.clear()
+            _cloud.update(offline=offline, checked=time.time())
+    return _cloud["offline"]
+
+
 # Cloud guide grid (the streaming channels' listings), one entry per day asked for, 15 minutes each
 _cloud_grid_days: Dict[str, Dict[str, Any]] = {}
 CLOUD_GRID_SECONDS = 900
@@ -33,7 +69,7 @@ CLOUD_GRID_SECONDS = 900
 async def _cloud_grid_day(day_str: str) -> Optional[Dict[str, Any]]:
     """One day of the cloud guide grid: {"by_ident": {channel ID: airings}, "ch_info": {...}}."""
     cached = _cloud_grid_days.get(day_str)
-    if cached and time.time() - cached["at"] < CLOUD_GRID_SECONDS:
+    if (cached and time.time() - cached["at"] < CLOUD_GRID_SECONDS) or _cloud["offline"]:
         return cached
     dev = tablo_manager.device
     if not dev or not dev.lighthouse_token:
@@ -120,7 +156,7 @@ _favourites: Dict[str, Any] = {"at": 0.0, "ids": set()}
 
 
 async def fetch_favourites(client: TabloClient) -> set:
-    if time.time() - _favourites["at"] < FAVOURITES_SECONDS:
+    if time.time() - _favourites["at"] < FAVOURITES_SECONDS or _cloud["offline"]:
         return _favourites["ids"]
 
     def read() -> set:
@@ -187,6 +223,10 @@ async def fetch_cloud_channels(client: TabloClient, include_ott: bool) -> list:
     cached = _cloud_channels.get(key)
     if cached and time.time() - cached[0] < CLOUD_CHANNELS_SECONDS:
         return cached[1]
+    if _cloud["offline"]:
+        kept = cached[1] if cached else await asyncio.to_thread(_saved_lineup, client.device.sid, include_ott)
+        if kept:
+            return kept
     try:
         channels = await asyncio.to_thread(client.channels, include_ott=include_ott)
         tablo_manager.note_auth("cloud", ok=True)
@@ -466,6 +506,7 @@ async def get_live_channels(kind: str = Query("all", description="all, ota, fast
 
     dev = tablo_manager.device
     client = TabloClient(dev)
+    offline = await cloud_offline()
 
     # 1. Fetch live channels from cloud and local device
     channels_result: List[Dict[str, Any]] = []
@@ -554,7 +595,8 @@ async def get_live_channels(kind: str = Query("all", description="all, ota, fast
 
     return {
         "count": len(channels_result),
-        "channels": channels_result
+        "channels": channels_result,
+        "offline": offline,
     }
 
 
@@ -729,6 +771,7 @@ async def get_live_epg(
 
     dev = tablo_manager.device
     client = TabloClient(dev)
+    offline = await cloud_offline()
 
     # 1. Fetch OTA airings in window from local SQLite
     epg_data = get_epg_schedule(hours=hours, start_iso=start_iso)
@@ -893,6 +936,8 @@ async def get_live_epg(
         "channels": channel_rows,
         # A big playlist: only its favorites are above; the More tab asks /extra/rows for the rest
         "extra_left_out": extra_left_out,
+        # No internet: the channel list is the kept one, and streaming channels can't be tuned
+        "offline": offline,
     }
 
 
@@ -909,6 +954,8 @@ async def tune_live_channel(req: TuneRequest, request: Request):
     from .. import extra_channels
     if extra_channels.is_extra(channel_id):
         return await _tune_extra(req, request)
+    if req.kind == "fast" and await cloud_offline():
+        raise HTTPException(status_code=503, detail=NO_INTERNET_MESSAGE)
     # Changing channels: let the Tablo hear that the old one ended before asking for a tuner,
     # otherwise a 2-tuner Tablo can briefly count both and refuse the new one
     await transcode_manager.wait_for_ended_sessions()

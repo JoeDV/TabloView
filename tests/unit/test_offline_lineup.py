@@ -60,5 +60,59 @@ class OfflineLineupTests(unittest.TestCase):
         self.assertEqual(self.fetch(), [])
 
 
+class NoInternetTests(unittest.TestCase):
+    """While Tablo's cloud can't be reached the pages say so (offline), the kept lineup is used without
+    waiting on the cloud, and a streaming channel isn't tuned."""
+
+    def setUp(self):
+        live._cloud.update(offline=False, checked=0.0)
+        self.addCleanup(live._cloud.update, offline=False, checked=0.0)
+        live._cloud_channels.clear()
+        self.addCleanup(live._cloud_channels.clear)
+
+    def check(self, error=None):
+        head = mock.AsyncMock(side_effect=error) if error else mock.AsyncMock(return_value=mock.Mock(status_code=404))
+        http = mock.MagicMock()
+        http.__aenter__ = mock.AsyncMock(return_value=mock.Mock(head=head))
+        http.__aexit__ = mock.AsyncMock(return_value=False)
+        with mock.patch.object(live.httpx, "AsyncClient", return_value=http):
+            return asyncio.run(live.cloud_offline()), head
+
+    def test_offline_and_back(self):
+        import httpx
+        self.assertTrue(self.check(httpx.ConnectError("getaddrinfo failed"))[0])
+        offline, head = self.check()
+        self.assertTrue(offline)  # (asked again only after CLOUD_CHECK_SECONDS)
+        head.assert_not_called()
+        live._cloud["checked"] = 0.0
+        self.assertFalse(self.check()[0])
+
+    def test_slow_answer_isnt_offline(self):
+        import httpx
+        self.assertFalse(self.check(httpx.ReadTimeout("slow"))[0])
+
+    def test_kept_lineup_without_asking(self):
+        live._cloud.update(offline=True, checked=time.time())
+        live._cloud_channels[("SID1", True)] = (time.time() - live.CLOUD_CHANNELS_SECONDS - 1, LINEUP)
+        client = mock.Mock()
+        client.device.sid = "SID1"
+        self.assertEqual(asyncio.run(live.fetch_cloud_channels(client, True)), LINEUP)
+        client.channels.assert_not_called()
+
+    def test_streaming_channel_not_tuned(self):
+        from fastapi.testclient import TestClient
+        from app.main import app
+        live._cloud.update(offline=True, checked=time.time())
+        client = TestClient(app, base_url="http://127.0.0.1:7070", client=("127.0.0.1", 50000))
+        with mock.patch.object(type(live.tablo_manager), "is_authenticated", new_callable=mock.PropertyMock, return_value=True), \
+                mock.patch.object(live.tablo_manager, "device", mock.Mock()), \
+                mock.patch.object(live.TabloClient, "watch") as watch:
+            r = client.post("/api/live/tune", headers={"X-TabloView": "1"},
+                            json={"channel_id": "S2_500_01", "transcode": True, "kind": "fast"})
+        self.assertEqual(r.status_code, 503)
+        self.assertIn("no internet", r.json()["detail"].lower())
+        watch.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()

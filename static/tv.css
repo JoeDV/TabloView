@@ -94,6 +94,9 @@ h2 { font-size: 1.7vw; margin: 2.4vw 0 1.2vw; color: var(--dim); font-weight: 60
 .tag { display: inline-block; margin-left: 0.6vw; padding: 0.1vw 0.6vw; border-radius: 0.4vw; font-size: 1vw; font-weight: 700; vertical-align: middle; background: var(--surface-2); color: var(--text); }
 .tag.new { background: #2f6b3f; }
 .tag.warn { background: #8d2a2a; }
+.offline-note { margin: 0 0 1vw; padding: 0.8vw 1.2vw; border-radius: var(--radius); background: #5a4312; color: #fff; }
+.row.off, .g-row.off .g-ch, .g-row.off .g-cell { opacity: 0.45; }
+.row.off:focus, .g-row.off .g-cell:focus { opacity: 1; }
 .tag.live { background: var(--rec); }
 .tag.caution { background: #8a5a12; }
 .tag.ads { background: #2b4f8f; }

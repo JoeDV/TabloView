@@ -2831,7 +2831,7 @@ function onNowCards() {
     const start = new Date(on.air_datetime).getTime();
     const end = start + (on.duration || 0) * 1000;
     const pct = on.duration ? Math.min(100, Math.round(((now - start) / (end - start)) * 100)) : 0;
-    return `<button class="onnow-card" data-action="watch-live" data-id="${esc(c.channel_id)}" data-name="${esc(name)}" data-kind="${esc(c.kind)}" title="Watch ${esc(name)} live">
+    return `<button class="onnow-card ${unplayable(c) ? 'off' : ''}" data-action="watch-live" data-id="${esc(c.channel_id)}" data-name="${esc(name)}" data-kind="${esc(c.kind)}" title="${unplayable(c) ? `${esc(name)} needs the internet` : `Watch ${esc(name)} live`}">
       <span class="onnow-ch">${c.logo_url ? `<img src="${esc(c.logo_url)}" alt="" loading="lazy">` : ''}<span>${num ? `<b>${esc(num)}</b> ` : ''}${esc(name)}</span></span>
       <span class="onnow-title">${esc(on.title)}</span>
       <span class="chan-bar"><span style="width:${pct}%"></span></span>
@@ -2839,6 +2839,12 @@ function onNowCards() {
     </button>`;
   }).join('');
 }
+
+// No internet (the server couldn't reach Tablo's cloud): the channel list is the one from before,
+// and streaming channels, which come over the internet, can't play
+const noInternet = () => !!(state.epg && state.epg.offline);
+const unplayable = c => noInternet() && c.kind === 'fast';
+const NO_INTERNET_NOTE = `<div class="offline-note">${icon('alert', 15)}<span><b>No internet connection.</b> This is the channel list from before it went, and streaming channels can’t play until it’s back. Antenna channels still play.</span></div>`;
 
 function hasFavorites() {
   return !!(state.epg && state.epg.channels.some(c => c.favorite && !c.hidden));
@@ -3286,8 +3292,8 @@ function renderEpg(scrollToNow = false) {
 
     const { num, name } = channelName(c);
     const sub = [c.network && c.network.toLowerCase() !== name.toLowerCase() ? c.network : '', c.resolution].filter(Boolean).join(' · ');
-    return `<div class="epg-row">
-      <div class="epg-ch" style="width:${EPG.CH_W}px" data-action="watch-live" data-id="${esc(c.channel_id)}" data-name="${esc(name)}" data-kind="${esc(c.kind)}" title="Watch ${esc(name)} live">
+    return `<div class="epg-row ${unplayable(c) ? 'off' : ''}">
+      <div class="epg-ch" style="width:${EPG.CH_W}px" data-action="watch-live" data-id="${esc(c.channel_id)}" data-name="${esc(name)}" data-kind="${esc(c.kind)}" title="${unplayable(c) ? `${esc(name)} needs the internet` : `Watch ${esc(name)} live`}">
         ${c.logo_url ? `<img class="epg-ch-logo" src="${esc(c.logo_url)}" alt="" loading="lazy">` : `<div class="epg-ch-logo-fallback">${esc((c.call_sign || 'TV').slice(0, 6))}</div>`}
         <div class="epg-ch-info"><div class="epg-ch-num">${num ? `<b>${esc(num)}</b>` : ''}${esc(name)}${c.favorite ? `<span class="epg-fav" title="Favorite">${icon('star', 11)}</span>` : ''}</div>${sub ? `<div class="epg-ch-sub">${esc(sub)}</div>` : ''}</div>
         <span class="epg-ch-acts">${c.kind === 'extra' ? `<span class="icon-btn ch-mark ${c.favorite ? 'on' : ''}" data-action="extra-fav" data-key="${esc(c.extra_key)}" title="${c.favorite ? 'Remove from favorites' : 'Add to favorites (they show under Favorites and in On now)'}">${icon('star', 12)}</span>
@@ -3310,7 +3316,8 @@ function renderEpg(scrollToNow = false) {
   const groupBar = state.epgCategory === 'extra' ? extraGroupBar(page, channels, hiddenLink) : '';
   const more = page && page.total > page.rows.length
     ? `<div style="padding:12px"><button class="btn" data-action="extra-more">Show ${Math.min(200, page.total - page.rows.length)} more</button></div>` : '';
-  scroll.innerHTML = `${extraNote || groupBar ? `<div class="epg-top">${extraNote}${groupBar}</div>` : ''}<div class="epg-board" id="epgBoard">${head}${rows}<div class="epg-now hidden" id="epgNow"></div></div>${more}`;
+  const offlineNote = noInternet() ? NO_INTERNET_NOTE : '';
+  scroll.innerHTML = `${offlineNote || extraNote || groupBar ? `<div class="epg-top">${offlineNote}${extraNote}${groupBar}</div>` : ''}<div class="epg-board" id="epgBoard">${head}${rows}<div class="epg-now hidden" id="epgNow"></div></div>${more}`;
   hydrateIcons(scroll);
   positionNowLine();
 

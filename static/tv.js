@@ -660,11 +660,16 @@ async function showLive() {
       ${tab('live-tab', 'tab', 'ota', 'Antenna', state.liveTab === 'ota')}${tab('live-tab', 'tab', 'fast', 'Streaming', state.liveTab === 'fast')}${((state.live && state.live.channels) || []).some(c => c.kind === 'extra') || (state.live && state.live.extra_left_out) ? tab('live-tab', 'tab', 'extra', 'More', state.liveTab === 'extra') : ''}<span class="gap"></span>
       ${tab('live-view', 'view', 'list', 'On now', view === 'list')}${tab('live-view', 'view', 'guide', 'Guide', view === 'guide')}
     </div>
+    ${noInternet() ? `<div class="offline-note">No internet connection. This is the channel list from before it went, and streaming channels can't play until it's back. Antenna channels still play.</div>` : ''}
     ${state.liveTab === 'extra' ? `<div class="dim" style="margin:0 0 1vw">Channels from your playlist. They don’t use a Tablo tuner, and they’re watch only: they can’t be recorded.</div>` : ''}
     ${g && state.tvGroupsShown ? `<div class="subtabs"><button class="btn f" data-act="tv-groups" data-key="tv-groups">‹ Groups</button><span class="gap"></span><span class="dim">${esc(groupLabel)}${g.total > (g.rows || []).length ? ` · the first ${g.rows.length} of ${g.total.toLocaleString()}` : ''}</span></div>` : ''}
     ${groups ? groupList(groups) : !liveChannels().length ? '<div class="empty">No channels here.</div>' : view === 'guide' ? guideGrid() : liveList()}`, '#/live');
   if (groups) state.tvGroupsShown = true;
 }
+
+// No internet (the server couldn't reach Tablo's cloud): streaming channels come over it
+const noInternet = () => !!(state.live && state.live.offline);
+const unplayable = c => noInternet() && c.kind === 'fast';
 
 function liveList() {
   const now = Date.now();
@@ -673,11 +678,11 @@ function liveList() {
     const start = on ? new Date(on.air_datetime).getTime() : 0;
     const pct = on && on.duration ? Math.min(100, ((now - start) / (on.duration * 1000)) * 100) : 0;
     const num = c.major > 0 ? `${c.major}.${c.minor}` : '';
-    return `<button class="row f" data-act="tune" data-id="${esc(c.channel_id)}" data-key="ch-${esc(c.channel_id)}">
+    return `<button class="row f ${unplayable(c) ? 'off' : ''}" data-act="tune" data-id="${esc(c.channel_id)}" data-key="ch-${esc(c.channel_id)}">
       <div class="ch-num">${esc(num)}</div>
       <div class="ch-logo">${c.logo_url ? `<img src="${esc(c.logo_url)}" alt="">` : `<b>${esc(c.call_sign || c.name)}</b>`}</div>
       <div class="body"><div class="name">${esc(on ? on.title : c.name)}${on && on.recording_now ? '<span class="rec">● REC</span>' : ''}</div>
-        <div class="meta">${esc(c.name)}${on ? ` · until ${esc(fmt.time(start + on.duration * 1000))}` : ''}${next ? ` · Next: ${esc(next.title)}` : ''}</div>
+        <div class="meta">${unplayable(c) ? 'Needs the internet · ' : ''}${esc(c.name)}${on ? ` · until ${esc(fmt.time(start + on.duration * 1000))}` : ''}${next ? ` · Next: ${esc(next.title)}` : ''}</div>
         ${on ? `<div class="now-bar"><div style="width:${pct}%"></div></div>` : ''}</div>
     </button>`;
   });
@@ -705,7 +710,7 @@ function guideGrid() {
         <span class="g-title">${esc(a.title)}${mark}</span><span class="g-sub">${esc(fmt.time(aStart))} – ${esc(fmt.time(aEnd))}</span></button>`;
     }).join('') || `<button class="g-cell f" style="left:0;width:${x(end)}vw" data-act="tune" data-id="${esc(c.channel_id)}" data-start="${start}" data-end="${end}"
         data-key="g-${esc(c.channel_id)}-none"><span class="g-title dim">No listings</span></button>`;
-    return `<div class="g-row" data-ch="${esc(c.channel_id)}"><div class="g-ch"><span class="ch-num">${esc(chNum(c))}</span>
+    return `<div class="g-row ${unplayable(c) ? 'off' : ''}" data-ch="${esc(c.channel_id)}"><div class="g-ch"><span class="ch-num">${esc(chNum(c))}</span>
         <span class="g-logo">${c.logo_url ? `<img src="${esc(c.logo_url)}" alt="">` : `<b>${esc(c.call_sign || c.name)}</b>`}</span></div>
       <div class="g-cells" style="width:${x(end)}vw">${cells}</div></div>`;
   }).join('');
