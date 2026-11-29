@@ -13,6 +13,15 @@ from .settings import load_settings, save_settings
 
 # Newest first. Keep in step with packaging/release-notes.txt and the Store listing's "What's new".
 NOTES: Dict[str, List[str]] = {
+    "1.4.6": [
+        "Settings → Playback has a new Video encoder choice: Automatic, one of the graphics chips that work on your PC, or the processor. Automatic now tries an NVIDIA card before Intel Quick Sync.",
+        "Skipping in recordings is quicker: TabloView converts further ahead of where you're watching, and after a jump, skipping back to where you were plays at once, on the PC and on the TV.",
+        "If your PC can't keep up with Smooth motion in a recording, it switches to standard motion by itself, as live TV already did.",
+        "On the TV, the Channel ▲ ▼ buttons in On now and the Guide move a screen of channels at a time, and OK opens the one you paged to.",
+        "When the internet is down, Live TV and the Guide still show your channels with the antenna listings, say there's no internet, and grey out the streaming channels until it's back.",
+        "Fixed: captions from the previous show could stay on screen over the next show or recording.",
+        "Fixed: jumping to the last few seconds of a recording could make TabloView stop using your graphics chip until it was restarted.",
+    ],
     "1.4.5": [
         "The Guide on the TV now goes up to two weeks ahead: ▶ past the last show in a row brings up the next 6 hours, and ◀ past the first comes back.",
         "Exports in the Original format keep the broadcast's Dolby Digital sound exactly as recorded. Smaller exports still convert it for phones and browsers.",

@@ -367,7 +367,7 @@ export const SUITES = {
     t.check('In a break, a Skip break button shows', await b.ev(`!document.getElementById('skipBreak').classList.contains('hidden')`));
     await b.ev(`document.getElementById('skipBreak').click()`); await sleep(300);
     t.check('Skip break jumps to the end of the break', (await b.ev('window.__seek')) === 420);
-    await b.ev(`Object.defineProperty(player.video(), 'paused', { configurable: true, get: () => false }); state.stream.autoSkip = true; player.checkBreak(305); delete player.video().paused`); await sleep(300);
+    await b.ev(`Object.defineProperty(player.video(), 'paused', { configurable: true, get: () => false }); state.stream.autoSkip = true; state.stream.sessionId = 'test'; player.checkBreak(305); delete player.video().paused; state.stream.sessionId = null`); await sleep(300);
     t.check('With auto-skip on it jumps by itself', (await b.ev('window.__seek')) === 420 && /Skipped/.test(await b.ev(`document.getElementById('toasts').textContent`)));
     await b.ev(`player.playEpisode = player.__realPlay; state.stream.episodeId = null; player.close()`);
   },
