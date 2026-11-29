@@ -256,6 +256,29 @@ async def watch_episode(
     }
 
 
+class StreamRequest(BaseModel):
+    session_id: str
+
+
+@router.post("/stream/park")
+async def park_stream(req: StreamRequest):
+    """Set a recording's stream aside after a skip past what it converted (the player starts another
+    there): kept, without converting, so skipping back into it plays at once."""
+    parked = transcode_manager.park_session(req.session_id)
+    if parked is None:
+        raise HTTPException(status_code=404, detail="That stream has gone")
+    return parked
+
+
+@router.post("/stream/resume")
+async def resume_stream(req: StreamRequest):
+    """Play a stream set aside by /stream/park again."""
+    url = await transcode_manager.resume_session(req.session_id)
+    if url is None:
+        raise HTTPException(status_code=404, detail="That stream has gone")
+    return {"stream_url": url}
+
+
 @router.get("/{episode_id}/playlist.m3u")
 async def download_m3u_playlist(episode_id: str, request: Request):
     """Generate and return an M3U playlist file for instant playback in VLC / MPV / IINA."""

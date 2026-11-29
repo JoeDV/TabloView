@@ -996,6 +996,35 @@ export const SUITES = {
     t.check('TV: ▶▶ stops on the spot', await b.ev(`player.video().paused && player.held && /Paused here/.test($('#osdHint').textContent)`));
     await key('Enter');
     t.check('TV: OK carries on', await b.waitFor(`!player.video().paused && !player.held`, 20000));
+    // ◀◀ and ▶▶ within what's converted move in the same stream, with no "Starting…" (a forum user's TV
+    // started again at every press, 1.4.5)
+    // (20 s in, so ◀◀ stays after the stream's start and ▶▶ within what's converted)
+    await b.waitFor(`player.s.sessionId && player.video().currentTime > 20 && player.liveWindow() && player.liveWindow().end - player.video().currentTime > 25`, 90000);
+    const tvSession = await b.ev('player.s.sessionId');
+    await key('ArrowLeft'); await sleep(1500);
+    await key('ArrowRight'); await sleep(1500);
+    t.check('TV: a skip within what is converted stays in the same stream', await b.ev(`player.s.sessionId === ${JSON.stringify(tvSession)} && player.pendingSeek == null`),
+      await b.ev(`JSON.stringify({ was: ${JSON.stringify(tvSession)}, now: player.s.sessionId, seekable: player.liveWindow(), buffered: player.video().buffered.length && player.video().buffered.end(0), offset: player.s.offset, t: player.video().currentTime })`));
+    await key('Enter');
+    await b.waitFor(`!player.video().paused && !player.held`, 20000);
+    // Past what's converted, a new stream starts there; the one before is set aside, and skipping back
+    // into it plays it again at once, converting on where it stopped
+    p = await b.ev(`player.position()`);
+    await b.waitFor(`player.liveWindow() && player.s.offset + player.liveWindow().end > ${p} + 20`, 90000);  // (more than p converted)
+    await b.ev(`player.seekTo(${p} + 900)`);
+    t.check('TV: a jump past what is converted starts a new stream', await b.waitFor(`player.s.sessionId && player.s.sessionId !== ${JSON.stringify(tvSession)} && !player.video().paused`, 120000));
+    t.check('TV: ...and sets the one before aside', await b.ev(`(player.s.parked || []).some(x => x.sessionId === ${JSON.stringify(tvSession)} && x.offset <= ${p} && x.end > ${p})`),
+      await b.ev(`JSON.stringify(player.s.parked)`));
+    await b.ev(`player.seekTo(${p})`);
+    const backAt = Date.now();
+    t.check('TV: skipping back into it plays that stream again', await b.waitFor(`player.s.sessionId === ${JSON.stringify(tvSession)} && !player.video().paused && player.video().currentTime > 0 && Math.abs(player.position() - ${p}) < 6`, 20000),
+      await b.ev(`JSON.stringify({ sess: player.s.sessionId, pos: player.position(), offset: player.s.offset, t: player.video().currentTime, msg: $('#osdMsg').textContent })`));
+    const took = Date.now() - backAt;
+    t.check('TV: ...quickly, without "Starting…"', took < 4000, `${took} ms`);
+    // ...and it carries on past where it had stopped converting
+    const off = await b.ev(`player.s.offset`);
+    t.check('TV: its FFmpeg converts on again', await b.waitFor(`player.liveWindow() && player.liveWindow().end > ${p + 60 - off}`, 90000),
+      await b.ev(`JSON.stringify(player.liveWindow())`));
     // (once it's moving: starting again at a spot fetches the breaks afresh, over a made-up one)
     p = await b.ev(`player.position()`);
     await b.waitFor(`player.position() > ${p} + 2`, 60000); await sleep(2000);

@@ -59,6 +59,9 @@ EXPORT_STALL_SECONDS = 60
 # can't be set up, they read the recording directly at twice real time (faster starves live TV and
 # playback sharing the Tablo: unthrottled is about 6.5x).
 EXPORT_READRATE = 2
+# Recordings being watched read at most this fast (in real time), or _BUSY while live TV plays
+PLAYBACK_READRATE = 4
+PLAYBACK_READRATE_BUSY = 2
 EXPORT_NEAR_END = 0.9
 
 
@@ -143,6 +146,12 @@ class StreamSession:
         # tuner. Stopping is per viewer, so a page stopping twice can't cut another viewer off.
         # Empty for streams nobody shares (recordings, VLC, the antenna helper): stopped as before
         self.viewers: Dict[str, float] = {}
+        # A recording's stream set aside when the player skipped past it and started another one: FFmpeg
+        # is stopped but what it converted is kept, so skipping back into it plays at once (park/resume)
+        self.parked = False
+        self.input_url: Optional[str] = None  # how it was started, to carry on converting from where it stopped
+        self.start = 0
+        self.plan: Optional[Dict[str, Any]] = None
 
 
 class TranscodeManager:
@@ -457,6 +466,12 @@ class TranscodeManager:
         # (no 60 fps in a smaller picture: it's for a slow connection)
         return {"encoder": enc, "smooth": smooth and quality != "fastest" and not size, "quality": quality, "size": size}
 
+    def live_tv_playing(self) -> bool:
+        """Live TV playing through TabloView, or in another app on the Tablo (as last checked for exports)."""
+        from . import tuner
+        return (any(s.live and not s.stopped for s in self.sessions.values()) or bool(tuner.streams)
+                or bool(export_pace._tuners.get("busy")))
+
     def _build_cmd(self, input_url: str, start: int, live: bool, plan: Dict[str, Any], session_dir: Path,
                    resume: bool = False) -> List[str]:
         if live:
@@ -467,12 +482,14 @@ class TranscodeManager:
         else:
             # Stay well ahead of playback without racing through the whole file: unthrottled, a
             # recording transcodes several times faster than real time and starves a live stream
-            # playing at the same time
+            # playing at the same time. With no live TV playing, up to 4x (exports go at 5x then): at 2x,
+            # a few skips past commercials outran what was converted, and each one started the stream again
             # A recording still in progress comes as a growing playlist, which FFmpeg treats as live TV
             # and joins 3 pieces from the end, at "now" (a forum user: the Windows app, like Tablo's
             # phone app, couldn't start one from the beginning). From the first piece, -ss seeks as usual
             # (checked with FFmpeg 9.0.1 on a playlist without its end marker); finished ones ignore it
-            read_args = ["-live_start_index", "0", "-readrate", "2", "-readrate_initial_burst", "30"]
+            rate = PLAYBACK_READRATE_BUSY if self.live_tv_playing() else PLAYBACK_READRATE
+            read_args = ["-live_start_index", "0", "-readrate", f"{rate:g}", "-readrate_initial_burst", "30"]
             # No end marker from FFmpeg: it also writes one when it crashes, and a player that sees it
             # stops for good. _supervise adds it when the recording has really been converted to the end.
             hls_args = ["-hls_list_size", "0", "-hls_playlist_type", "event", "-hls_flags", "independent_segments+omit_endlist"]
@@ -609,12 +626,67 @@ class TranscodeManager:
             playlist_output.unlink(missing_ok=True)
 
         sess.captions = encoders.keeps_captions(plan["encoder"])
+        sess.input_url, sess.start, sess.plan = input_url, start, plan
         away_note = f", away from home at {plan['size'][0]}p" if plan.get("size") else ""
         cc_note = ", for captions" if plan.get("for_captions") else ""
         print(f"[Transcode] Session {session_id[:8]}: {sess.encoder}{', 60 fps' if plan['smooth'] else ''}{away_note}{cc_note}")
         if ready:
             sess.supervisor = asyncio.create_task(self._supervise(sess, input_url, start, live, plan, session_dir))
         return f"/api/transcoded/{session_id}/playlist.m3u8"
+
+    def park_session(self, session_id: str) -> Optional[Dict[str, Any]]:
+        """Set a recording's stream aside (see StreamSession.parked): its FFmpeg stops, so it doesn't take
+        the encoder from the stream that replaces it. Returns where it starts in the recording and how
+        many seconds of it are converted, or None if it can't be parked (gone, or live TV)."""
+        sess = self.sessions.get(session_id)
+        if not sess or sess.stopped or sess.live or not sess.transcoded or sess.input_url is None:
+            return None
+        if not sess.parked:
+            sess.parked = True
+            if sess.supervisor:
+                sess.supervisor.cancel()
+                sess.supervisor = None
+            if sess.proc and sess.proc.poll() is None:
+                try:
+                    sess.proc.kill()
+                    sess.proc.wait(timeout=2)
+                except Exception:
+                    pass
+            print(f"[Transcode] Session {session_id[:8]}: set aside (skipped past it)")
+        session_dir = TRANSCODE_DIR / session_id
+        return {"start": sess.start, "seconds": self._playlist_seconds(session_dir),
+                "captions": sess.captions}
+
+    async def resume_session(self, session_id: str) -> Optional[str]:
+        """Play a parked stream again: FFmpeg carries on converting where it stopped, adding to the same
+        playlist (as after a crash, see _supervise). Returns its stream URL, or None if it's gone."""
+        sess = self.sessions.get(session_id)
+        if not sess or sess.stopped or sess.input_url is None:
+            return None
+        url = f"/api/transcoded/{session_id}/playlist.m3u8"
+        sess.last_used = time.time()
+        if not sess.parked:
+            return url
+        sess.parked = False
+        session_dir = TRANSCODE_DIR / session_id
+        try:
+            ended = "#EXT-X-ENDLIST" in (session_dir / "playlist.m3u8").read_text(encoding="utf-8")
+        except OSError:
+            return None
+        if ended:
+            return url  # converted to the end already
+        resume_at = int(sess.start + self._playlist_seconds(session_dir))
+        cmd = self._build_cmd(sess.input_url, resume_at, False, sess.plan, session_dir, resume=True)
+        with open(session_dir / "ffmpeg.log", "a", encoding="utf-8") as f:
+            f.write(f"\n===== carrying on at {resume_at} s =====\n")
+            f.flush()
+            sess.proc = subprocess.Popen(cmd, stdout=f, stderr=subprocess.STDOUT, cwd=str(session_dir),
+                                         creationflags=NO_WINDOW, **childproc.popen_kwargs())
+        childproc.tie_to_app(sess.proc)
+        run_at_full_speed(sess.proc)
+        sess.supervisor = asyncio.create_task(self._supervise(sess, sess.input_url, sess.start, False, sess.plan, session_dir))
+        print(f"[Transcode] Session {session_id[:8]}: playing again, converting on from {resume_at} s")
+        return url
 
     @staticmethod
     def _playlist_seconds(session_dir: Path) -> float:

@@ -129,7 +129,7 @@ async def something_playing() -> bool:
     from . import tuner
     from .tablo_client import tablo_manager
     from .transcode import transcode_manager
-    if any(not s.stopped for s in transcode_manager.sessions.values()) or tuner.streams:
+    if any(not s.stopped and not s.parked for s in transcode_manager.sessions.values()) or tuner.streams:
         return True
     if time.monotonic() - _tuners["at"] > TUNER_CHECK_SECONDS:
         busy = False

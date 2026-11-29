@@ -580,6 +580,9 @@ function groupList(groups) {
 
 // Live TV as a list (what's on now, and next) or as the Guide (the next GUIDE_HOURS, a row per channel)
 const GUIDE_HOURS = 6;
+// Recordings' streams set aside after a skip (player.park): how many, and for how long
+const PARKED_MAX = 3;
+const PARKED_MS = 5 * 60000;
 const GUIDE_SLOT = 15;  // vw per half hour
 const GUIDE_PAGES = 14 * 24 / GUIDE_HOURS;  // about two weeks ahead, as far as guides go
 
@@ -1231,6 +1234,7 @@ const player = {
       if (pick === 'resume') start = ep.position;
     }
     const previous = this.open ? this.s.sessionId : null;  // the Watch list's recording before this one
+    if (this.open) this.dropParked(this.s);
     this.s = { kind: 'rec', id, ep, duration: ep.actual_duration || ep.duration || 0, shapeKey: ep.channel_identifier || ep.channel_name };
     this.held = false;
     this.dismissed = new Set();  // breaks whose banner Back put away: not shown again in this recording
@@ -1383,9 +1387,30 @@ const player = {
     clearTimeout(this.seekTimer);
     this.pendingSeek = null;
     this.teardown();
-    await this.stopSession();
-    s.offset = start;
+    // The stream playing is set aside, not stopped: skipping back into it plays at once. (A forum user,
+    // 2026-11-28: once a skip had started the stream again, skipping back before that point started it
+    // again too, and getting past commercials took a "Starting…" at nearly every press)
+    const was = s.sessionId;
+    s.sessionId = null;
+    if (was) await this.park(s, was);
     s.lastSaved = start;
+    const back = this.parkedAt(s, start);
+    if (back) {
+      s.parked = s.parked.filter(p => p !== back);
+      try {
+        const res = await api('/api/episodes/stream/resume', { method: 'POST', body: JSON.stringify({ session_id: back.sessionId }) });
+        if (this.s !== s || s.gen !== gen) { if (this.s === s) await this.park(s, back.sessionId); else this.stopById(back.sessionId); return; }
+        s.offset = back.offset;
+        s.sessionId = back.sessionId;
+        s.captionsInVideo = back.captions !== false;
+        this.attach(res.stream_url, start - back.offset);
+        clearInterval(this.progressTimer);
+        this.progressTimer = setInterval(() => this.saveProgress(), 30000);
+        return;
+      } catch { /* gone (TabloView closed it): start one there as usual */ }
+      if (this.s !== s || s.gen !== gen) return;
+    }
+    s.offset = start;
     this.message('Starting…');
     try {
       const res = await api(`/api/episodes/${encodeURIComponent(s.id)}/watch?transcode=true&start=${Math.floor(start)}&captions=${state.captions ? 1 : 0}`, { method: 'POST' });
@@ -1398,6 +1423,29 @@ const player = {
     } catch (err) {
       this.message(`Couldn't start it: ${err.message}`);
     }
+  },
+
+  // A recording's stream set aside (see startRecording): TabloView stops converting it but keeps what
+  // it has, for a few minutes. At most PARKED_MAX; the oldest goes when there are more
+  async park(s, sessionId) {
+    try {
+      const p = await api('/api/episodes/stream/park', { method: 'POST', body: JSON.stringify({ session_id: sessionId }) });
+      s.parked = [...(s.parked || []), { sessionId, offset: p.start, end: p.start + p.seconds, captions: p.captions, at: Date.now() }];
+      while (s.parked.length > PARKED_MAX) this.stopById(s.parked.shift().sessionId);
+    } catch { this.stopById(sessionId); }
+  },
+
+  // The stream set aside that has this point of the recording converted (and captions, if they're on)
+  parkedAt(s, time) {
+    const now = Date.now();
+    for (const p of (s.parked || []).filter(x => now - x.at > PARKED_MS)) this.stopById(p.sessionId);
+    s.parked = (s.parked || []).filter(x => now - x.at <= PARKED_MS);
+    return s.parked.find(p => time >= p.offset && time <= p.end - 3 && (!state.captions || p.captions !== false)) || null;
+  },
+
+  dropParked(s, keepalive = false) {
+    for (const p of (s && s.parked) || []) this.stopById(p.sessionId, keepalive);
+    if (s) s.parked = [];
   },
 
   async tune(channelId) {
@@ -1491,12 +1539,14 @@ const player = {
     this.bannerTimer = setTimeout(() => b.classList.add('hidden'), ms);
   },
 
-  attach(url) {
+  // at: seconds into the stream to start from (a stream set aside, played again where a skip landed)
+  attach(url, at = 0) {
     const video = this.video();
     this.teardown();
     applyShape(video, this.s.shapeKey);
     if (window.Hls && Hls.isSupported()) {
-      const hls = new Hls({ enableWorker: true, backBufferLength: 90, maxBufferLength: 60, maxBufferSize: 80 * 1000 * 1000 });
+      const hls = new Hls({ enableWorker: true, backBufferLength: 90, maxBufferLength: 60, maxBufferSize: 80 * 1000 * 1000,
+        ...(at > 0 ? { startPosition: at } : {}) });
       hls.loadSource(url);
       hls.attachMedia(video);
       hls.on(Hls.Events.MANIFEST_PARSED, () => { if (!this.held) video.play().catch(() => {}); });
@@ -1509,6 +1559,7 @@ const player = {
       this.hls = hls;
     } else {
       video.src = url;  // Safari-style browsers play HLS themselves
+      if (at > 0) video.addEventListener('loadedmetadata', () => { video.currentTime = at; }, { once: true });
       if (!this.held) video.play().catch(() => {});
     }
     // Stopped on a spot while searching: its picture, waiting for OK
@@ -1706,6 +1757,7 @@ const player = {
     clearTimeout(this.surfTimer);
     this.teardown();
     this.stopSession(keepalive);
+    this.dropParked(this.s, keepalive);
     this.s = {};
     this.open = false;
     this.message('');

@@ -32,14 +32,17 @@ QSV_STABLE = ["-async_depth", "1", "-low_power", "0"]
 VAAPI_DEVICE = ["-vaapi_device", os.getenv("TABLOVIEW_VAAPI_DEVICE") or "/dev/dri/renderD128"]
 VAAPI_UPLOAD = ",format=nv12,hwupload"
 
-# name -> (label, encoder args at normal quality, args at best quality, pixel format)
+# name -> (label, encoder args at normal quality, args at best quality, pixel format), in preference
+# order. An NVIDIA card comes before Intel's graphics: a PC with both (a forum user's i9-9900 with
+# UHD 630 and an RTX 4070, 2026-11-28) converted recordings on Quick Sync at 60 fps barely faster
+# than real time, so skipping ahead in a recording kept starting the stream again
 HARDWARE = {
-    "qsv": ("Intel Quick Sync",
-            ["-c:v", "h264_qsv", *QSV_STABLE, "-preset", "veryfast", "-global_quality", "22", "-forced_idr", "1"],
-            ["-c:v", "h264_qsv", *QSV_STABLE, "-preset", "medium", "-global_quality", "19", "-forced_idr", "1"], "nv12"),
     "nvenc": ("NVIDIA NVENC",
               ["-c:v", "h264_nvenc", "-preset", "p4", "-rc", "vbr", "-cq", "23", "-b:v", "0", "-forced-idr", "1"],
               ["-c:v", "h264_nvenc", "-preset", "p6", "-rc", "vbr", "-cq", "20", "-b:v", "0", "-forced-idr", "1"], "yuv420p"),
+    "qsv": ("Intel Quick Sync",
+            ["-c:v", "h264_qsv", *QSV_STABLE, "-preset", "veryfast", "-global_quality", "22", "-forced_idr", "1"],
+            ["-c:v", "h264_qsv", *QSV_STABLE, "-preset", "medium", "-global_quality", "19", "-forced_idr", "1"], "nv12"),
     # Constant QP: every VA driver has it. 23/20 by analogy with the others (untested on real streams)
     "vaapi": ("VAAPI (graphics chip)",
               [*VAAPI_DEVICE, "-c:v", "h264_vaapi", "-rc_mode", "CQP", "-qp", "23"],

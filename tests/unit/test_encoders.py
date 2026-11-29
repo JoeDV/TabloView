@@ -65,8 +65,12 @@ class CommandTests(unittest.TestCase):
         self.assertIn("-c:v copy", c)
         self.assertNotIn("bwdif", c)
 
-    def test_recordings_are_read_at_twice_real_time(self):
-        self.assertIn("-readrate 2", self.cmd(self.plan()))
+    def test_recordings_are_read_ahead_at_a_capped_rate(self):
+        # (4x with nothing else playing, 2x while live TV plays: see test_parked_streams)
+        with mock.patch.object(transcode_manager, "live_tv_playing", return_value=False):
+            self.assertIn("-readrate 4", self.cmd(self.plan()))
+        with mock.patch.object(transcode_manager, "live_tv_playing", return_value=True):
+            self.assertIn("-readrate 2", self.cmd(self.plan()))
         self.assertNotIn("-readrate", self.cmd(self.plan(), live=True))
 
 
@@ -78,9 +82,9 @@ class PlatformEncoderTests(unittest.TestCase):
         self.assertEqual(encoders.candidates("darwin"), ["videotoolbox"])
 
     def test_pcs_try_the_pc_encoders(self):
-        self.assertEqual(encoders.candidates("win32"), ["qsv", "nvenc", "amf"])
+        self.assertEqual(encoders.candidates("win32"), ["nvenc", "qsv", "amf"])
         # Linux also has VAAPI (before AMF, which there needs AMD's own driver)
-        self.assertEqual(encoders.candidates("linux"), ["qsv", "nvenc", "vaapi", "vaapi_lp", "amf"])
+        self.assertEqual(encoders.candidates("linux"), ["nvenc", "qsv", "vaapi", "vaapi_lp", "amf"])
 
     def test_videotoolbox_exports_aim_for_a_smaller_file(self):
         enc = {"name": "videotoolbox", "label": "Apple VideoToolbox", "hardware": True, "args": [], "pix_fmt": "nv12"}

@@ -148,7 +148,7 @@ class SomethingPlayingTests(unittest.TestCase):
             return asyncio.run(export_pace.something_playing())
 
     def test_tabloview_playing(self):
-        self.assertTrue(self.check({"s": mock.Mock(stopped=False, channel_id=None)}, []))
+        self.assertTrue(self.check({"s": mock.Mock(stopped=False, parked=False, channel_id=None)}, []))
 
     def test_live_tv_in_another_app(self):
         self.assertTrue(self.check({}, [{"in_use": True, "channel": "/guide/channels/1", "recording": None}]))
