@@ -4717,7 +4717,9 @@ function captionTrack(video) {
 
 // Playback ended: empty every caption track and switch it off. The video is used again for the next
 // show, and its old tracks (which can't be removed) kept their captions: a forum user saw the last
-// show's BBC News lines drawn among the new show's (1.4.4)
+// show's BBC News lines drawn among the new show's (1.4.4). Before the stream is detached: emptied
+// after, Chrome went on drawing the last lines it had shown, and each show added its own (1.4.5,
+// three shows in a row on the PC)
 function emptyTracks(video) {
   for (const t of video.textTracks) {
     if (t.mode === 'disabled') t.mode = 'hidden';  // (a switched-off track's cues can't be reached)
@@ -5771,8 +5773,8 @@ const player = {
     if (s.watchdogTimer) { clearInterval(s.watchdogTimer); s.watchdogTimer = null; }
     if (s.timer) { clearInterval(s.timer); s.timer = null; }
     if (s.handler) { this.video().removeEventListener('progress', s.handler); s.handler = null; }
+    emptyTracks(this.video());  // (first, while the video still has its stream: see emptyTracks)
     if (s.hls) { s.hls.destroy(); s.hls = null; }
-    emptyTracks(this.video());
   },
 
   // Tell the backend to kill the FFmpeg transcode (and free the tuner for live TV)
@@ -6221,9 +6223,9 @@ const dual = {
   },
 
   teardown() {
-    if (this.hls) { this.hls.destroy(); this.hls = null; }
     const v = $('#video2');
-    emptyTracks(v);
+    emptyTracks(v);  // (first, while the video still has its stream: see emptyTracks)
+    if (this.hls) { this.hls.destroy(); this.hls = null; }
     v.pause();
     v.removeAttribute('src');
     v.load();
