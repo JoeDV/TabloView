@@ -738,6 +738,32 @@ export const SUITES = {
     t.check('TV: captions come from the newest stream’s track', await b.ev(probe));
   },
 
+  // TV view: Channel ▲ ▼ (Page Up/Down) in the channel list and the Guide move the highlight a
+  // screenful, so OK opens what you paged to (it scrolled the page and OK opened where you started).
+  // Nothing is tuned
+  async tvpage(b, t) {
+    await b.send('Page.navigate', { url: `${BASE}/tv#/live` });
+    await b.waitFor(`typeof state !== 'undefined' && state.live`, 30000);
+    const key = k => b.ev(`document.dispatchEvent(new KeyboardEvent('keydown', { key: ${JSON.stringify(k)}, bubbles: true }))`);
+    const was = await b.ev(`localStorage.getItem('tv_live_view')`);
+    for (const [view, rowSel, cellSel] of [['list', '.rows .row', '.rows .row'], ['guide', '#epg .g-row', '#epg .g-cell']]) {
+      const label = view === 'list' ? 'On now' : 'Guide';
+      await b.ev(`localStorage.setItem('tv_live_view', ${JSON.stringify(view)}); state.liveTab = 'fast'; location.hash = '#/x'; location.hash = '#/live'; true`);
+      if (!await b.waitFor(`document.querySelectorAll(${JSON.stringify(rowSel)}).length > 20`, 60000)) { t.skip(`TV ${label}: Channel ▲ ▼`, 'fewer than 20 streaming channels'); continue; }
+      await b.ev(`focusEl(document.querySelector(${JSON.stringify(cellSel)})); true`);
+      const row = `(() => { const r = document.activeElement.closest(${JSON.stringify(view === 'list' ? '.row' : '.g-row')}); return [...document.querySelectorAll(${JSON.stringify(rowSel)})].indexOf(r); })()`;
+      await key('ChannelDown'); await sleep(600);
+      const down = await b.ev(row);
+      t.check(`TV ${label}: Channel ▼ moves the highlight a screenful (row ${down})`, down >= 4
+        && await b.ev(`(() => { const r = document.activeElement.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; })()`));
+      await key('PageDown'); await sleep(600);
+      t.check(`TV ${label}: Page Down does the same`, await b.ev(row) > down);
+      await key('ChannelUp'); await key('ChannelUp'); await key('ChannelUp'); await sleep(600);
+      t.check(`TV ${label}: Channel ▲ stops at the first channel, not the tabs above`, await b.ev(row) === 0);
+    }
+    await b.ev(`${was === null ? `localStorage.removeItem('tv_live_view')` : `localStorage.setItem('tv_live_view', ${JSON.stringify(was)})`}; true`);
+  },
+
   // TV view on a stick with 1 GB (most Fire TV Sticks): Add a channel is still offered, and says why
   // it can't when pressed, instead of opening the channel list. Nothing is tuned
   async tvlowmem(b, t) {

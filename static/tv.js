@@ -154,6 +154,25 @@ function move(dir) {
   else if (dir === 'left' && !rail && !dialogOpen()) focusRail();
 }
 
+// Channel ▲ ▼ (Page Up/Down) off the player: the highlight goes a screenful up or down. The browser
+// scrolled the page and left the highlight behind, so OK then opened the channel it started on.
+// It stays in the list it's in (the channels, the Guide), stopping at its first or last row
+function pageMove(dir) {
+  const cur = document.activeElement;
+  if (!cur || !focusables().includes(cur) || inRail(cur)) { move(dir); return; }
+  const list = cur.closest('#epg, .rows');
+  const start = cur.getBoundingClientRect();
+  const screenful = window.innerHeight * 0.8;
+  for (let i = 0; i < 60; i++) {
+    const before = document.activeElement;
+    move(dir);
+    const now = document.activeElement;
+    if (now === before) break;
+    if (inRail(now) || (list && !list.contains(now))) { focusEl(before); break; }
+    if (Math.abs(now.getBoundingClientRect().top - start.top) >= screenful) break;
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Screens
 // ---------------------------------------------------------------------------
@@ -2181,6 +2200,8 @@ function onKey(e) {
 
   const dirs = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right' };
   if (dirs[k]) { e.preventDefault(); move(dirs[k]); return; }
+  const pages = { PageUp: 'up', PageDown: 'down', ChannelUp: 'up', ChannelDown: 'down' };
+  if (pages[k] && !(e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) { e.preventDefault(); pageMove(pages[k]); return; }
   // OK presses what's highlighted, without relying on the browser to turn Enter into a click
   const cur = document.activeElement;
   if (k === 'Enter' && cur && cur.classList.contains('f') && cur.tagName === 'BUTTON' && !cur.closest('form')) {

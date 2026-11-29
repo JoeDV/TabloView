@@ -21,6 +21,7 @@ from ..schedule_check import live_tv_check
 from ..settings import load_settings
 from tablo_api import TabloClient, TabloAuth
 import tablo_api.client as tc
+from tablo_api.client import TabloChannel
 
 router = APIRouter(prefix="/api/live", tags=["Live TV"])
 
@@ -140,11 +141,48 @@ async def fetch_favourites(client: TabloClient) -> set:
 
 _cloud_channels: Dict[Any, Any] = {}
 CLOUD_CHANNELS_SECONDS = 900  # the lineup rarely changes; Live TV asks on every guide page
+CLOUD_CHANNELS_RETRY = 60     # after a failed ask, the kept lineup is used this long before asking again
+
+
+def _lineup_file():
+    from ..config import DATA_DIR
+    return DATA_DIR / "channel-lineup.json"
+
+
+def _saved_lineup(sid: str, include_ott: bool) -> list:
+    """The lineup kept on disk from the last time the cloud answered."""
+    try:
+        saved = json.loads(_lineup_file().read_text(encoding="utf-8")).get(sid) or {}
+        rows = saved.get("all" if include_ott else "ota") or saved.get("all") or []
+        return [TabloChannel(**r) for r in rows if include_ott or r.get("kind") != "ott"]
+    except Exception:
+        return []
+
+
+def _save_lineup(sid: str, include_ott: bool, channels: list):
+    try:
+        path = _lineup_file()
+        try:
+            saved = json.loads(path.read_text(encoding="utf-8"))
+        except Exception:
+            saved = {}
+        rows = [c.model_dump(exclude={"display_name"}) for c in channels]
+        if (saved.get(sid) or {}).get("all" if include_ott else "ota") == rows:
+            return
+        saved.setdefault(sid, {})["all" if include_ott else "ota"] = rows
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(saved), encoding="utf-8")
+        tmp.replace(path)
+    except Exception as e:
+        print(f"[LiveTV] Couldn't keep the channel lineup: {e}")
 
 
 async def fetch_cloud_channels(client: TabloClient, include_ott: bool) -> list:
     """The cloud channel lineup (OTA + FAST), kept for CLOUD_CHANNELS_SECONDS. TabloClient is
-    synchronous, so it runs in a thread."""
+    synchronous, so it runs in a thread. Without internet (a forum user's hotspot dropped) the cloud
+    can't answer and Live TV and the Guide had no channels at all, though the Tablo has the antenna
+    ones' listings: the last lineup is used instead, from memory or, after a restart, from disk."""
     key = (client.device.sid, include_ott)
     cached = _cloud_channels.get(key)
     if cached and time.time() - cached[0] < CLOUD_CHANNELS_SECONDS:
@@ -154,12 +192,18 @@ async def fetch_cloud_channels(client: TabloClient, include_ott: bool) -> list:
         tablo_manager.note_auth("cloud", ok=True)
         if channels:
             _cloud_channels[key] = (time.time(), channels)
-        return channels
+            await asyncio.to_thread(_save_lineup, client.device.sid, include_ott, channels)
+            return channels
+        error = "an empty lineup"
     except Exception as e:
         if re.search(r"\b40[13]\b", str(e)):
             tablo_manager.note_auth("cloud", ok=False)
-        print(f"[LiveTV] Error fetching cloud channels: {e}")
-        return []
+        error = e
+    kept = cached[1] if cached else await asyncio.to_thread(_saved_lineup, client.device.sid, include_ott)
+    print(f"[LiveTV] Error fetching cloud channels ({error}); using the last lineup ({len(kept)} channels)")
+    if kept:
+        _cloud_channels[key] = (time.time() - CLOUD_CHANNELS_SECONDS + CLOUD_CHANNELS_RETRY, kept)
+    return kept
 
 
 async def recording_channel_identifiers(local_ota_map: Dict[str, Dict[str, Any]]) -> set:
