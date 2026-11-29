@@ -37,6 +37,7 @@ class SettingsUpdate(BaseModel):
     notifications: Optional[bool] = None
     video_quality: Optional[Literal["auto", "best", "fastest"]] = None
     smooth_motion: Optional[bool] = None
+    video_encoder: Optional[Literal["auto", "nvenc", "qsv", "amf", "vaapi", "vaapi_lp", "videotoolbox", "cpu"]] = None
     stop_after_search: Optional[bool] = None
     away_picture: Optional[Literal["full", "720", "480"]] = None
     extra_playlist_url: Optional[str] = Field(default=None, max_length=2000)
@@ -590,10 +591,14 @@ async def get_playback():
     """Which video encoder playback uses on this PC, and the effective settings."""
     settings = load_settings()
     enc = await asyncio.to_thread(encoders.choose, settings.get("video_quality") or "auto")
+    working = await asyncio.to_thread(encoders.detect)
     return {
         "encoder": enc["label"],
         "hardware": enc["hardware"],
         "quality": settings.get("video_quality") or "auto",
+        # Settings → Playback → Video encoder: the choice, and what works on this PC
+        "encoder_choice": settings.get("video_encoder") or "auto",
+        "encoders": [{"name": n, "label": encoders.HARDWARE[n][0]} for n in working],
         "smooth_motion": bool(settings.get("smooth_motion")) and enc["name"] != "fastest",
     }
 

@@ -980,10 +980,28 @@ export const SUITES = {
     t.check('PC: a 10-minute "break" is offered, not skipped', await b.ev(`player.position() < ${p + 30} && !$('#skipBreak').classList.contains('hidden')`));
     await b.ev(`$('#skipBreak .skip-x').click()`); await sleep(1500);
     t.check('PC: × puts Skip break away and it keeps playing', await b.ev(`$('#skipBreak').classList.contains('hidden') && !$('#video').paused && player.position() < ${p + 30}`));
+    // (once a stream is playing: one still starting doesn't skip, its position isn't known yet)
+    await b.waitFor(`state.stream.sessionId && !$('#video').paused`, 60000);
     p = await b.ev(`player.position()`);
     await b.ev(`Object.assign(state.stream, { skippedBreaks: new Set(), breaks: [{ start: ${p}, end: ${p + 60} }] })`);
-    t.check('PC: a normal break is still skipped', await b.waitFor(`player.position() >= ${p + 58}`, 15000));
+    t.check('PC: a normal break is still skipped', await b.waitFor(`player.position() >= ${p + 58}`, 15000),
+      await b.ev(`JSON.stringify({ p0: ${p}, pos: player.position(), sess: state.stream.sessionId, paused: $('#video').paused, auto: state.stream.autoSkip, skipped: [...state.stream.skippedBreaks], status: $('#playerStatus').textContent })`));
+    // A jump past what's converted sets the stream playing aside; jumping back into it plays it again
+    await b.ev(`Object.assign(state.stream, { breaks: [], autoSkip: false })`);
+    p = await b.ev(`player.position()`);
+    await b.waitFor(`player.availableEnd() > ${p} + 20`, 90000);  // (more than p converted)
+    const pcSession = await b.ev('state.stream.sessionId');
+    await b.ev(`player.seekTo(${p} + 300)`);  // (not to the end: the earlier checks got well into it)
+    t.check('PC: a jump past what is converted starts a new stream', await b.waitFor(`state.stream.sessionId && state.stream.sessionId !== ${JSON.stringify(pcSession)} && $('#video').currentTime > 0`, 120000));
+    t.check('PC: ...and sets the one before aside', await b.ev(`(state.stream.parked || []).some(x => x.sessionId === ${JSON.stringify(pcSession)} && x.offset <= ${p} && x.end > ${p})`),
+      await b.ev(`JSON.stringify(state.stream.parked)`));
+    const pcBack = Date.now();
+    await b.ev(`player.seekTo(${p})`);
+    t.check('PC: jumping back into it plays that stream again', await b.waitFor(`state.stream.sessionId === ${JSON.stringify(pcSession)} && !$('#video').paused && Math.abs(player.position() - ${p}) < 6`, 20000),
+      await b.ev(`JSON.stringify({ sess: state.stream.sessionId, pos: player.position(), offset: state.stream.offset, t: $('#video').currentTime })`));
+    t.check('PC: ...quickly', Date.now() - pcBack < 6000, `${Date.now() - pcBack} ms`);
     await b.ev(`player.close()`); await sleep(1500);
+    t.check('PC: closing stops the ones set aside', await b.ev(`(state.stream.parked || []).length === 0`));
 
     // TV view
     await b.send('Page.navigate', { url: `${BASE}/tv` });

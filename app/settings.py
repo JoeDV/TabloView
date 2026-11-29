@@ -32,6 +32,7 @@ DEFAULTS: Dict[str, Any] = {
     "notifications": True,  # tray notifications for failed/short recordings and recording conflicts
     "video_quality": "auto",  # browser playback: auto (graphics chip if available), best, fastest
     "smooth_motion": False,
+    "video_encoder": "auto",  # auto (the first graphics chip that works), qsv, nvenc, amf, vaapi, videotoolbox or cpu
     "stop_after_search": True,  # searching a recording stops where you land until Play (1.3.6); off: plays on at once  # 60 fps from 1080i (opt-in: harder on graphics-chip encoders)
     "away_picture": "full",  # watching over Tailscale: "full" (as at home), "720" or "480" (smaller, for slow connections)
     "extra_playlist_url": "",  # channels from outside the Tablo: an M3U playlist's address (app/extra_channels.py)

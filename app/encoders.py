@@ -125,13 +125,24 @@ def mark_failed(name: str) -> None:
         print(f"[Encoders] {HARDWARE[name][0]} failed on a stream; using the next option from now on")
 
 
-def choose(quality: str = "auto") -> Dict[str, Any]:
-    """{'name', 'label', 'hardware', 'args', 'pix_fmt'} for quality 'auto', 'best' or 'fastest'."""
+# Settings → Playback → Video encoder: "auto" (the first in HARDWARE's order that works), one of
+# HARDWARE's names, or "cpu". A laptop with NVIDIA and Intel graphics can keep the NVIDIA card asleep
+def preferred() -> str:
+    from .settings import load_settings
+    return str(load_settings().get("video_encoder") or "auto")
+
+
+def choose(quality: str = "auto", prefer: Optional[str] = None) -> Dict[str, Any]:
+    """{'name', 'label', 'hardware', 'args', 'pix_fmt'} for quality 'auto', 'best' or 'fastest'.
+    prefer: an encoder to use if it works (default: the setting); otherwise the first that does."""
     if quality == "fastest":
         label, args, _, pix = FASTEST
         return {"name": "fastest", "label": label, "hardware": False, "args": args, "pix_fmt": pix}
     best = quality == "best"
-    hw = detect()
+    prefer = prefer or preferred()
+    hw = [] if prefer == "cpu" else detect()
+    if prefer in hw:
+        hw = [prefer] + [n for n in hw if n != prefer]
     if hw:
         label, normal, high, pix = HARDWARE[hw[0]]
         return {"name": hw[0], "label": label, "hardware": True, "args": high if best else normal, "pix_fmt": pix}

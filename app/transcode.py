@@ -47,6 +47,13 @@ ABANDONED_SECONDS = 600
 # too) has gone: a crashed TV app, a closed laptop. Shared streams drop it; the last one gone (with
 # no video fetched meanwhile either) closes the stream and frees the tuner
 VIEWER_GONE_SECONDS = 180
+# A stream started for a player that never asked for its video: the player was closed while it was
+# "Starting…" (its request cut off), and FFmpeg ran on for ABANDONED_SECONDS, slowing what came next
+UNCLAIMED_SECONDS = 60
+# Recordings converting slower than this (times real time) with Smooth motion barely stay ahead of
+# playback, so a skip ahead starts the stream again every time (a forum user's UHD 630 at 60 fps):
+# they carry on in standard motion
+RECORDING_MIN_SPEED = 1.3
 # Live TV keeps this much behind the live point, for pause and rewind (about 1-1.5 GB on disk)
 LIVE_REWIND_MINUTES = 30
 # Recordings: a small preview frame every this many seconds, for the timeline. Named by position in
@@ -152,6 +159,9 @@ class StreamSession:
         self.input_url: Optional[str] = None  # how it was started, to carry on converting from where it stopped
         self.start = 0
         self.plan: Optional[Dict[str, Any]] = None
+        # Started for a player (start_browser_transcode): False until it fetches the video or checks in
+        self.claimed: Optional[bool] = None
+        self.started_at = time.time()
 
 
 class TranscodeManager:
@@ -171,6 +181,7 @@ class TranscodeManager:
         # Smooth motion couldn't keep up with live TV on this PC: live channels use standard motion
         # until TabloView restarts (recordings aren't affected: they don't have to keep pace)
         self.smooth_live_too_slow = False
+        self.smooth_recordings_too_slow = False  # the same for recordings (see RECORDING_MIN_SPEED)
         self._http = httpx.AsyncClient(timeout=30)
         self.cleanup_stale_transcodes()
 
@@ -216,6 +227,7 @@ class TranscodeManager:
             return False
         now = time.time()
         sess.last_used = now
+        sess.claimed = True
         if viewer:
             if viewer not in sess.viewers:
                 return not sess.viewers  # (a stream without viewers: one nobody shares)
@@ -252,6 +264,10 @@ class TranscodeManager:
         now = now or time.time()
         gone = []
         for sid, s in list(self.sessions.items()):
+            if s.claimed is False and not s.viewers and now - s.started_at > UNCLAIMED_SECONDS:
+                print(f"[Transcode] Session {sid[:8]}: closed, its player never asked for it")
+                gone.append(sid)
+                continue
             if now - s.last_used > ABANDONED_SECONDS:
                 print(f"[Transcode] Session {sid[:8]}: closed, not used for {ABANDONED_SECONDS // 60} minutes")
                 gone.append(sid)
@@ -272,7 +288,7 @@ class TranscodeManager:
 
     async def abandoned_loop(self) -> None:
         while True:
-            await asyncio.sleep(60)
+            await asyncio.sleep(20)
             try:
                 self.close_abandoned()
             except Exception as e:
@@ -579,8 +595,10 @@ class TranscodeManager:
             if sess.relay:
                 input_url = sess.relay.url
         plan = await asyncio.to_thread(self._video_plan, passthrough, away, captions)
-        if live and plan["smooth"] and self.smooth_live_too_slow:
+        if plan["smooth"] and (self.smooth_live_too_slow if live else self.smooth_recordings_too_slow):
             plan = {**plan, "smooth": False}  # this PC couldn't keep up with it earlier (see _supervise)
+        sess.claimed = False if sess.claimed is None else sess.claimed
+        sess.started_at = time.time()
         for attempt in range(2):
             cmd = self._build_cmd(input_url, start, live, plan, session_dir)
             # The child process keeps its own inherited handle; close ours right away
@@ -609,7 +627,11 @@ class TranscodeManager:
                     break
                 await asyncio.sleep(0.4)
 
-            failed = not ready and proc.poll() not in (None, 0)
+            # Video written and FFmpeg gone: the end of the recording, less than two pieces of it (a jump
+            # to its last seconds). The timeline previews' output got no frame and FFmpeg exited with an
+            # error, and Quick Sync was taken for broken until TabloView restarted
+            ended_short = not ready and not live and proc.poll() is not None and self._playlist_seconds(session_dir) > 0
+            failed = not ready and not ended_short and proc.poll() not in (None, 0)
             if not failed or attempt == 1:
                 break
             # Fall back to CPU encoding (the hardware encoder or the copy didn't work for this stream)
@@ -632,6 +654,8 @@ class TranscodeManager:
         print(f"[Transcode] Session {session_id[:8]}: {sess.encoder}{', 60 fps' if plan['smooth'] else ''}{away_note}{cc_note}")
         if ready:
             sess.supervisor = asyncio.create_task(self._supervise(sess, input_url, start, live, plan, session_dir))
+        elif ended_short:
+            self._end_playlist(session_dir)  # (all there is: the player plays it and stops)
         return f"/api/transcoded/{session_id}/playlist.m3u8"
 
     def park_session(self, session_id: str) -> Optional[Dict[str, Any]]:
@@ -733,6 +757,14 @@ class TranscodeManager:
                     plan = {**plan, "smooth": False}
                     sess.proc.kill()
                     sess.proc.wait(timeout=5)
+                elif not live and plan["smooth"] and self._falling_behind(session_dir, RECORDING_MIN_SPEED):
+                    print(f"[Transcode] Session {sess.session_id[:8]}: Smooth motion converts this recording too "
+                          f"slowly to stay ahead of skips on this PC; using standard motion for recordings")
+                    self.smooth_recordings_too_slow = True
+                    plan = {**plan, "smooth": False}
+                    sess.plan = plan
+                    sess.proc.kill()
+                    sess.proc.wait(timeout=5)
             if sess.stopped or self.sessions.get(sess.session_id) is not sess:
                 return
             if sess.proc.returncode == 0:
@@ -744,6 +776,7 @@ class TranscodeManager:
             enc = plan["encoder"]
             if enc is not None and enc["hardware"] and restarts >= 2:
                 plan = {**plan, "encoder": encoders.choose("fastest"), "smooth": False}
+            sess.plan = plan  # (a stream set aside and played again carries on with it)
             done = self._playlist_seconds(session_dir)
             resume_at = start if live else int(start + done)
             print(f"[Transcode] Session {sess.session_id[:8]}: FFmpeg stopped (code {sess.proc.returncode}); "
@@ -772,9 +805,9 @@ class TranscodeManager:
             return 0, -1
 
     @staticmethod
-    def _falling_behind(session_dir: Path) -> bool:
-        """FFmpeg's own progress report: after 30 s, converting at under 85% of real time on average.
-        (A live channel that keeps up reads 0.95-1.0x once the first few seconds are past.)"""
+    def _falling_behind(session_dir: Path, min_speed: float = 0.85) -> bool:
+        """FFmpeg's own progress report: after 30 s, converting at under min_speed times real time on
+        average. (A live channel that keeps up reads 0.95-1.0x once the first few seconds are past.)"""
         try:
             with open(session_dir / "ffmpeg.log", "rb") as f:
                 f.seek(0, 2)
@@ -787,7 +820,7 @@ class TranscodeManager:
             return False
         speed, h, mins, secs = m[-1]
         elapsed = int(h) * 3600 + int(mins) * 60 + float(secs)
-        return elapsed >= 30 and float(speed) < 0.85
+        return elapsed >= 30 and float(speed) < min_speed
 
     @staticmethod
     def _end_playlist(session_dir: Path) -> None:

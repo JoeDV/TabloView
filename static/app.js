@@ -4027,7 +4027,10 @@ PAGES.settings = async (r, token) => {
   const picture = setCard('Picture', playback.encoder ? `Converting with ${esc(playback.encoder)}${playback.hardware ? ': your graphics chip, so the processor stays free' : ''}.` : '', `
       ${setRow('Video quality', 'Fastest helps older PCs keep up.',
         setSelect('video-quality', [['auto', 'Automatic (recommended)'], ['best', 'Best quality'], ['fastest', 'Fastest (older PCs)']], playback.quality || 'auto'))}
-      ${setSwitch('Smooth motion (60 fps)', 'Antenna TV at its full 60 frames a second, best for sports. Much harder on the PC: turn it off if you see stutters. Live TV that can’t keep up goes back to standard motion by itself.', 'smooth-motion', playback.smooth_motion, playback.quality === 'fastest' ? 'disabled' : '')}
+      ${setRow('Video encoder', 'What converts the video for playing. Automatic uses the first graphics card or chip that works, NVIDIA before Intel. On a laptop with both, Intel uses less power.',
+        setSelect('video-encoder', [['auto', 'Automatic (recommended)'], ...(playback.encoders || []).map(e => [e.name, e.label]), ['cpu', 'Processor (x264)']],
+          playback.encoder_choice || 'auto', playback.quality === 'fastest' ? 'disabled' : ''))}
+      ${setSwitch('Smooth motion (60 fps)', 'Antenna TV at its full 60 frames a second, best for sports. Much harder on the PC: turn it off if you see stutters. Live TV and recordings that can’t keep up go back to standard motion by themselves.', 'smooth-motion', playback.smooth_motion, playback.quality === 'fastest' ? 'disabled' : '')}
       ${setRow('Buffer before playing', 'Longer waits a little more before starting, and stutters less on a busy network.',
         setSelect('buffer', [4, 8, 15, 30].map(v => [v, `${v} seconds`]), state.bufferTarget))}
       ${setRow('Away from home', 'Over Tailscale on a slow connection (phone data, hotel Wi-Fi): 720p uses about a third of the data, 480p about a seventh. At home nothing changes.',
@@ -4734,6 +4737,11 @@ const LONG_BREAK = 7 * 60;
 
 const SKIP_X = '<i class="skip-x" data-action="skip-break-hide" title="Hide this and keep watching">×</i>';
 
+// Recordings' streams set aside after a jump (player.jumpTo): how many, and for how long
+const PARKED_MAX = 3;
+const PARKED_MS = 5 * 60000;
+const stopSessionById = (id, keepalive = false) => id && fetch('/api/live/stop', { method: 'POST', headers: API_HEADERS, body: stopBody(id), keepalive }).catch(() => {});
+
 const CAPTION_ROW = 5.5;
 function stackCues(track, bottom) {
   const cues = [...(track.activeCues || [])];
@@ -4770,7 +4778,8 @@ const player = {
 
   // mode: undefined = ask if there's a resume point, 'resume', or 'start' (from the beginning)
   // mode may also be a number: start at that many seconds (used by the timeline to jump)
-  async playEpisode(id, mode) {
+  // reuse: a stream set aside earlier that has `mode` (a point in the recording) converted (see jumpTo)
+  async playEpisode(id, mode, reuse = null) {
     const ep = findEpisode(id);
     const resumable = ep && ep.status !== 'Watched' && (ep.position || 0) > 30;
     if (resumable && !mode) {
@@ -4785,6 +4794,7 @@ const player = {
     const title = ep ? [showTitle, se, episodeTitle(ep)].filter(Boolean).join(' · ') : 'Recording';
 
     const sameEpisode = state.stream.episodeId === id;
+    if (!sameEpisode) this.dropParked();
     this.finishEpisode();
     this.stopStream();
     this.hideUpNext();
@@ -4796,7 +4806,7 @@ const player = {
       // Breaks and dropouts whose Skip button was put away (×): not offered again in this recording
       dismissed: sameEpisode && state.stream.dismissed ? state.stream.dismissed : new Set(),
       dropouts: sameEpisode ? state.stream.dropouts : [], skippedDropouts: sameEpisode ? state.stream.skippedDropouts : new Set(),
-      episodeId: id, channelId: null, offset: start,
+      episodeId: id, channelId: null, offset: reuse ? reuse.offset : start,
       shapeKey: ep ? ep.channel_identifier || ep.channel_name || null : null, shapeName: ep ? ep.channel_name : '',
       duration: ep ? ep.actual_duration || ep.duration || 0 : 0,
       lastSaved: start, markedWatched: false,
@@ -4816,19 +4826,30 @@ const player = {
     if (sameEpisode) this.drawBreaks();
     else this.loadBreaks(id);
     this.open(title);
-    this.setStatus(`<span class="wait">${resuming ? `Resuming at ${fmtClock(start)}…` : 'Starting stream…'}</span>`);
+    this.setStatus(`<span class="wait">${reuse ? `Jumping to ${fmtClock(start)}…` : resuming ? `Resuming at ${fmtClock(start)}…` : 'Starting stream…'}</span>`);
     try {
       const gen = ++this.startGen;
-      const res = await api(`/api/episodes/${encodeURIComponent(id)}/watch?transcode=true&start=${start}&captions=${state.captions ? 1 : 0}`, { method: 'POST' });
+      let res = null;
+      if (reuse) {
+        try {
+          res = { ...await api('/api/episodes/stream/resume', { method: 'POST', body: JSON.stringify({ session_id: reuse.sessionId }) }),
+            session_id: reuse.sessionId, captions: reuse.captions };
+        } catch {  // gone (TabloView closed it): a new one there, as usual
+          state.stream.offset = start;
+        }
+      }
+      res = res || await api(`/api/episodes/${encodeURIComponent(id)}/watch?transcode=true&start=${start}&captions=${state.captions ? 1 : 0}`, { method: 'POST' });
       // Overtaken by a newer start (quick jumps) or closed meanwhile: stop this one, or it runs on unused
       if (gen !== this.startGen || state.stream.episodeId !== id) {
-        fetch('/api/live/stop', { method: 'POST', headers: API_HEADERS, body: JSON.stringify({ session_id: res.session_id }) }).catch(() => {});
+        if (reuse && res.session_id === reuse.sessionId && state.stream.episodeId === id) this.park(res.session_id);
+        else stopSessionById(res.session_id);
         return;
       }
       state.stream.sessionId = res.session_id;
       state.stream.captionsInVideo = res.captions !== false;
       if (!sameEpisode || !(state.stream.previewTimes || []).length) this.loadPreviews(id);
-      this.start(res.stream_url, start && (resuming || typeof mode === 'number') ? `Resumed at ${fmtClock(start)}` : 'Recording');
+      this.start(res.stream_url, start && (resuming || typeof mode === 'number') ? `Resumed at ${fmtClock(start)}` : 'Recording',
+        start - state.stream.offset);
       state.stream.progressTimer = setInterval(() => this.saveProgress(), 30000);
     } catch (err) {
       if (err.status === 410) {
@@ -5146,7 +5167,9 @@ const player = {
     if (i < 0) { this.checkDropout(pos); return; }
     const b = s.breaks[i];
     const long = b.end - b.start > LONG_BREAK;
-    if (s.autoSkip && !long && !this.video().paused && !s.skippedBreaks.has(i)) {
+    // (not while a jump starts its stream: the old picture plays on meanwhile, its time read against
+    // the new start, and could seem to be in a break; skipping it started yet another stream)
+    if (s.autoSkip && s.sessionId && !long && !this.video().paused && !s.skippedBreaks.has(i)) {
       s.skippedBreaks.add(i);
       btn.classList.add('hidden');
       // Undo (or U): it was the show. Back to where the skip started, and never skipped again
@@ -5321,8 +5344,46 @@ const player = {
       this.updateTimeline();
     } else {
       this.setStatus(`<span class="wait">Jumping to ${fmtClock(target)}…</span>`);
-      this.playEpisode(s.episodeId, target);
+      this.jumpTo(target);
     }
+  },
+
+  // A jump past what's converted starts a stream there. The one playing is set aside, not stopped, and
+  // a later jump into what it converted plays it again at once (as the TV's player, 1.4.6: a forum user
+  // skipping past commercials got a new start at nearly every press)
+  async jumpTo(target) {
+    const s = state.stream, id = s.episodeId;
+    const was = s.sessionId;
+    if (was) {
+      s.sessionId = null;
+      await this.park(was);
+      if (state.stream.episodeId !== id) return;  // (closed meanwhile)
+    }
+    const back = this.parkedAt(target);
+    if (back) s.parked = s.parked.filter(p => p !== back);
+    this.playEpisode(id, target, back);
+  },
+
+  async park(sessionId) {
+    const s = state.stream;
+    try {
+      const p = await api('/api/episodes/stream/park', { method: 'POST', body: JSON.stringify({ session_id: sessionId }) });
+      s.parked = [...(s.parked || []), { sessionId, offset: p.start, end: p.start + p.seconds, captions: p.captions, at: Date.now() }];
+      while (s.parked.length > PARKED_MAX) stopSessionById(s.parked.shift().sessionId);
+    } catch { stopSessionById(sessionId); }
+  },
+
+  // The stream set aside that has this point converted (and captions, if they're on); old ones stop
+  parkedAt(time) {
+    const s = state.stream, now = Date.now();
+    for (const p of (s.parked || []).filter(x => now - x.at > PARKED_MS)) stopSessionById(p.sessionId);
+    s.parked = (s.parked || []).filter(x => now - x.at <= PARKED_MS);
+    return s.parked.find(p => time >= p.offset && time <= p.end - 3 && (!state.captions || p.captions !== false)) || null;
+  },
+
+  dropParked({ keepalive = false } = {}) {
+    for (const p of state.stream.parked || []) stopSessionById(p.sessionId, keepalive);
+    state.stream.parked = [];
   },
 
   // Position in the recording (the stream may have started at a resume point)
@@ -5696,8 +5757,9 @@ const player = {
     b.title = s ? `Sleep timer: stops in ${mins} minute${mins === 1 ? '' : 's'}` : 'Sleep timer';
   },
 
-  // Pre-buffer to the target before playing, then report buffer health
-  start(url, label) {
+  // Pre-buffer to the target before playing, then report buffer health. at: seconds into the stream to
+  // start from (a stream set aside, played again where a jump landed)
+  start(url, label, at = 0) {
     const video = this.video();
     const target = state.bufferTarget;
     this.teardown();
@@ -5708,6 +5770,7 @@ const player = {
         enableWorker: true, lowLatencyMode: false, backBufferLength: 90,
         maxBufferLength: 60, maxMaxBufferLength: 180, maxBufferSize: 80 * 1000 * 1000,
         startFragPrefetch: true, maxBufferHole: 0.5, highBufferWatchdogPeriod: 2,
+        ...(at > 0 ? { startPosition: at } : {}),
       });
       let started = false;
       const check = () => {
@@ -5747,6 +5810,7 @@ const player = {
       state.stream.hls = hls;
     } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
       video.src = url;
+      if (at > 0) video.addEventListener('loadedmetadata', () => { video.currentTime = at; }, { once: true });
       this.begin();
     } else {
       // e.g. Firefox on Fedora, which leaves out H.264 unless a codec package is added
@@ -5827,6 +5891,7 @@ const player = {
     state.stream.surfIndex = null;
     $('#chanOsd').classList.add('hidden');
     this.stopStream();
+    this.dropParked();
     if (state.stream.channelId) setTimeout(checkTuners, 1000);
     state.stream.channelId = null;
     state.stream.episodeId = null;
@@ -7015,6 +7080,13 @@ const CHANGES = {
     try {
       await api('/api/settings', { method: 'POST', body: JSON.stringify({ video_quality: el.value }) });
       toast('Video quality saved. It applies to the next thing you play.');
+      route();
+    } catch (err) { toast(err.message, 'error'); }
+  },
+  'video-encoder': async el => {
+    try {
+      await api('/api/settings', { method: 'POST', body: JSON.stringify({ video_encoder: el.value }) });
+      toast('Video encoder saved. It applies to the next thing you play.');
       route();
     } catch (err) { toast(err.message, 'error'); }
   },
