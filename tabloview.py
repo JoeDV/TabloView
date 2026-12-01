@@ -67,12 +67,82 @@ from app.settings import load_settings, save_settings, exports_dir  # noqa: E402
 from app import notifications, presence, startup, updates  # noqa: E402
 
 
-def running_tabloview(port: int) -> bool:
+def running_version(port: int):
+    """The version of the TabloView answering on this port, or None when there isn't one."""
     try:
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/system/info", timeout=1.5) as r:
-            return json.load(r).get("app") == APP_NAME
+            info = json.load(r)
+        return info.get("version") or "0" if info.get("app") == APP_NAME else None
+    except Exception:
+        return None
+
+
+def running_tabloview(port: int) -> bool:
+    return running_version(port) is not None
+
+
+def replaces(running: str) -> bool:
+    """This copy is newer than the one running, so it takes over (a forum user: the Store copy, still in
+    the tray, kept answering after 1.4.6 was installed from GitHub, so each start opened the old one)."""
+    return sys.platform == "win32" and getattr(sys, "frozen", False) \
+        and updates._version_tuple(APP_VERSION) > updates._version_tuple(running)
+
+
+def _get_json(port: int, path: str):
+    try:
+        req = urllib.request.Request(f"http://127.0.0.1:{port}{path}", headers={"X-TabloView": "1"})
+        with urllib.request.urlopen(req, timeout=5) as r:
+            return json.load(r)
+    except Exception:
+        return {}
+
+
+def busy_with(port: int) -> list:
+    """What stopping the copy running on this port would interrupt, in words (empty when nothing)."""
+    said = []
+    slots = (_get_json(port, "/api/live/tuners").get("slots") or [])
+    watching = sum(1 for s in slots if s.get("tabloview"))
+    plex = len(_get_json(port, "/api/tuner").get("streams") or [])
+    if watching or plex:
+        said.append(f"Live TV is playing ({watching + plex} channel{'s' if watching + plex > 1 else ''}); it will stop.")
+    copying = [j for j in _get_json(port, "/api/exports").get("jobs") or []
+               if j.get("status") in ("pending", "downloading")]
+    if copying:
+        said.append(f"{len(copying)} recording{'s are' if len(copying) > 1 else ' is'} being copied to this PC; "
+                    "that will stop and can be started again.")
+    finding = _get_json(port, "/api/library/status").get("commercials") or {}
+    if finding.get("state") == "running":
+        left = f", about {finding['minutes_left']} min left" if finding.get("minutes_left") else ""
+        said.append(f"Commercials are being found in {finding.get('title') or 'a recording'}{left}; "
+                    "it starts that one over next time.")
+    recording = [s for s in slots if s.get("state") == "recording"]
+    if recording and said:
+        said.append("The Tablo is recording; that carries on, since the Tablo does it, not TabloView.")
+    return said
+
+
+def confirm_take_over(running: str, busy: list) -> bool:
+    """Asks before stopping a busy older copy. No (or no way to ask) leaves it running."""
+    text = (f"TabloView {running} is running and is in use:\n\n" + "\n".join(f"•  {b}" for b in busy)
+            + f"\n\nClose it now and start TabloView {APP_VERSION}?\n"
+              "(No opens the one running; start TabloView again when it's free.)")
+    try:
+        import ctypes
+        return ctypes.windll.user32.MessageBoxW(None, text, APP_NAME, 0x4 | 0x30 | 0x10000) == 6  # Yes/No, warning, on top
     except Exception:
         return False
+
+
+def stop_other_copies(port: int) -> bool:
+    """Ends every other TabloView.exe (installed or Store copy) and waits for the port to come free."""
+    import subprocess
+    subprocess.run(["taskkill", "/f", "/im", "TabloView.exe", "/fi", f"PID ne {os.getpid()}"],
+                   capture_output=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    for _ in range(40):
+        if port_free("0.0.0.0", port) and port_free("127.0.0.1", port):
+            return True
+        time.sleep(0.25)
+    return False
 
 
 def port_free(host: str, port: int) -> bool:
@@ -173,8 +243,18 @@ def main():
     # Started by Windows at sign-in: stay in the tray instead of opening the browser
     background = startup.launched_at_startup()
 
-    # Already running? Just bring it up in the browser.
-    if running_tabloview(preferred):
+    # Already running? Just bring it up in the browser, unless it's an older version: then this one takes over.
+    running = running_version(preferred)
+    if running is not None and replaces(running):
+        # In use: ask first; started at sign-in there's no one to ask, so leave it be
+        busy = busy_with(preferred)
+        if busy and (background or not confirm_take_over(running, busy)):
+            if not background:
+                webbrowser.open(f"http://127.0.0.1:{preferred}/")
+            return
+        print(f"[Launcher] TabloView {running} is running; stopping it so {APP_VERSION} takes over")
+        stop_other_copies(preferred)
+    elif running is not None:
         if not background:
             webbrowser.open(f"http://127.0.0.1:{preferred}/")
         return
