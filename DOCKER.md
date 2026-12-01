@@ -75,12 +75,34 @@ TabloView tries Intel Quick Sync, NVIDIA's encoder and VAAPI before the CPU, and
 
 ## Updating
 
+There's no TabloView image to pull: Docker builds it from this folder, so `docker compose pull` (or a rebuild on its own) says everything is up to date and keeps the old version. Get the new files first, then rebuild:
+
 ```
 git pull                       # or unpack the new download over the folder
 docker compose up -d --build
 ```
 
-Your settings and exports stay where they are.
+Your settings and exports stay where they are. When an update is out, TabloView's Settings page says so, with these two steps.
+
+## Without host networking (untested)
+
+TabloView doesn't search the network for your Tablo: it gets the Tablo's address from your Tablo account, as Tablo's own app does. So it can run in its own bridge network instead, if you'd rather not use host networking. In `docker-compose.override.yml`:
+
+```
+services:
+  tabloview:
+    network_mode: bridge
+    ports:
+      - "7070:7070"
+      - "5004:5004"
+```
+
+What you lose:
+- Roku Media Player, VLC, Kodi and smart TVs don't find **TabloView** on the network by themselves (DLNA needs host networking).
+- Plex, Jellyfin, Emby and Channels DVR don't find the tuner by themselves: give them `http://<server address>:5004`.
+- Settings shows the container's own address (such as 172.17.0.2) where it means the server's: use the server's address instead.
+
+This hasn't been tried yet: please tell JoeDV on the Tablo Community Forum how it goes.
 
 ### Updating from the first Docker version
 

@@ -101,7 +101,7 @@ class ParkedStreamTests(unittest.TestCase):
 
 
 class PlaybackReadRateTests(unittest.TestCase):
-    """A recording being watched reads ahead at up to 4x real time, or 2x while live TV plays."""
+    """A recording being watched reads ahead at up to 6x real time, or 2x while live TV plays."""
 
     def rate(self):
         cmd = transcode_manager._build_cmd("http://x/pl.m3u8", 0, False, PLAN, TRANSCODE_DIR / "none")
@@ -110,13 +110,66 @@ class PlaybackReadRateTests(unittest.TestCase):
     def test_nothing_else_playing(self):
         with mock.patch.dict(transcode_manager.sessions, {}, clear=True), \
                 mock.patch.dict(transcode.export_pace._tuners, {"busy": False}):
-            self.assertEqual(self.rate(), "4")
+            self.assertEqual(self.rate(), "6")
+
+    def test_preview_frames_left_out_when_the_tablos_are_here(self):
+        # (they held the first piece of each jump back 1-2 s)
+        cmd = transcode_manager._build_cmd("http://x/pl.m3u8", 600, False, {**PLAN, "frame_previews": False}, TRANSCODE_DIR / "none")
+        self.assertNotIn("image2", cmd)
+        self.assertIn("image2", transcode_manager._build_cmd("http://x/pl.m3u8", 600, False, PLAN, TRANSCODE_DIR / "none"))
+
+    def test_docker_says_how_to_update(self):
+        from app import updates
+        with mock.patch.dict("os.environ", {"TABLOVIEW_DOCKER": "1"}):
+            self.assertTrue(updates.in_docker())
 
     def test_live_tv_playing(self):
         live = StreamSession("live1", "http://x/live.m3u8")
         live.live = True
         with mock.patch.dict(transcode_manager.sessions, {"live1": live}, clear=True):
             self.assertEqual(self.rate(), "2")
+
+
+class BorrowedWatchSessionTests(unittest.TestCase):
+    """A jump past what's converted starts a stream with the watch session of the one it set aside,
+    rather than asking the Tablo again (about 2 s of a forum user's "Starting…" at each skip). The
+    Tablo is told the session is over only when the last stream using it stops."""
+
+    def setUp(self):
+        self.old = StreamSession("lend1", "http://tablo/stream/pl.m3u8")
+        self.old.tablo_token, self.old.airing_path, self.old.parked = "tok1", "/recordings/series/episodes/1", True
+        transcode_manager.sessions["lend1"] = self.old
+        self.addCleanup(transcode_manager.sessions.pop, "lend1", None)
+
+    def borrow(self, session_id="lend1", path="/recordings/series/episodes/1", status=200, text="#EXTM3U\n"):
+        get = mock.AsyncMock(return_value=mock.Mock(status_code=status, text=text))
+        with mock.patch.object(transcode_manager._http, "get", get):
+            return asyncio.run(transcode_manager.borrowable(session_id, path))
+
+    def test_lent_when_the_tablo_still_serves_it(self):
+        self.assertIs(self.borrow(), self.old)
+
+    def test_not_lent(self):
+        self.assertIsNone(self.borrow(path="/recordings/series/episodes/2"))  # another recording
+        self.assertIsNone(self.borrow(session_id="nope"))
+        self.assertIsNone(self.borrow(status=404))  # the Tablo ended it
+        self.old.live = True
+        self.assertIsNone(self.borrow())
+
+    def test_tablo_told_only_when_the_last_one_stops(self):
+        new = StreamSession("borrow1", "http://tablo/stream/pl.m3u8")
+        new.tablo_token = "tok1"
+        transcode_manager.sessions["borrow1"] = new
+        self.addCleanup(transcode_manager.sessions.pop, "borrow1", None)
+        with mock.patch("app.tablo_client.tablo_manager.end_watch_session", new_callable=mock.AsyncMock) as end:
+            async def run():
+                transcode_manager.stop_session("lend1", force=True)
+                await asyncio.sleep(0)
+                self.assertFalse(end.called)
+                transcode_manager.stop_session("borrow1", force=True)
+                await asyncio.sleep(0)
+            asyncio.run(run())
+        end.assert_called_once_with("tok1")
 
 
 if __name__ == "__main__":

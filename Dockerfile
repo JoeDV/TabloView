@@ -25,6 +25,7 @@ COPY static ./static
 
 # Settings, sign-in, cache and exports (exports in /data/downloads unless another folder is chosen)
 ENV TABLOVIEW_HOME=/data \
+    TABLOVIEW_DOCKER=1 \
     PYTHONUNBUFFERED=1
 VOLUME /data
 

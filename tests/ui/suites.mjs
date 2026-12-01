@@ -1001,9 +1001,12 @@ export const SUITES = {
     await b.ev(`state.stopAfterSearch = false, player.skip(30), true`); await sleep(3000);
     t.check('PC: with the switch off, ▶▶ plays on', await b.ev(`!$('#video').paused && !state.stream.held`));
     await b.ev(`state.stopAfterSearch = true`);
+    // (a ▶▶ past what's converted is still changing streams: the position reads right once it plays)
+    await b.waitFor(`state.stream.sessionId && !$('#video').paused`, 60000);
     p = await b.ev(`player.position()`);
     await b.ev(`Object.assign(state.stream, { autoSkip: true, skippedBreaks: new Set(), breaks: [{ start: ${p}, end: ${p + 600} }] })`); await sleep(2500);
-    t.check('PC: a 10-minute "break" is offered, not skipped', await b.ev(`player.position() < ${p + 30} && !$('#skipBreak').classList.contains('hidden')`));
+    t.check('PC: a 10-minute "break" is offered, not skipped', await b.ev(`player.position() < ${p + 30} && !$('#skipBreak').classList.contains('hidden')`),
+      await b.ev(`JSON.stringify({ p0: ${p}, pos: player.position(), sess: state.stream.sessionId, paused: $('#video').paused, skipHidden: $('#skipBreak').classList.contains('hidden'), status: $('#playerStatus').textContent })`));
     await b.ev(`$('#skipBreak .skip-x').click()`); await sleep(1500);
     t.check('PC: × puts Skip break away and it keeps playing', await b.ev(`$('#skipBreak').classList.contains('hidden') && !$('#video').paused && player.position() < ${p + 30}`));
     // (once a stream is playing: one still starting doesn't skip, its position isn't known yet)
@@ -1021,6 +1024,8 @@ export const SUITES = {
     t.check('PC: a jump past what is converted starts a new stream', await b.waitFor(`state.stream.sessionId && state.stream.sessionId !== ${JSON.stringify(pcSession)} && $('#video').currentTime > 0`, 120000));
     t.check('PC: ...and sets the one before aside', await b.ev(`(state.stream.parked || []).some(x => x.sessionId === ${JSON.stringify(pcSession)} && x.offset <= ${p} && x.end > ${p})`),
       await b.ev(`JSON.stringify(state.stream.parked)`));
+    // (it uses that stream's session with the Tablo rather than asking for a new one, about 2 s less)
+    t.check('PC: ...and borrows its Tablo session', await b.ev(`performance.getEntriesByType('resource').some(e => e.name.includes('borrow=${pcSession}'))`));
     const pcBack = Date.now();
     await b.ev(`player.seekTo(${p})`);
     t.check('PC: jumping back into it plays that stream again', await b.waitFor(`state.stream.sessionId === ${JSON.stringify(pcSession)} && !$('#video').paused && Math.abs(player.position() - ${p}) < 6`, 20000),
@@ -1059,6 +1064,7 @@ export const SUITES = {
     t.check('TV: a jump past what is converted starts a new stream', await b.waitFor(`player.s.sessionId && player.s.sessionId !== ${JSON.stringify(tvSession)} && !player.video().paused`, 120000));
     t.check('TV: ...and sets the one before aside', await b.ev(`(player.s.parked || []).some(x => x.sessionId === ${JSON.stringify(tvSession)} && x.offset <= ${p} && x.end > ${p})`),
       await b.ev(`JSON.stringify(player.s.parked)`));
+    t.check('TV: ...and borrows its Tablo session', await b.ev(`performance.getEntriesByType('resource').some(e => e.name.includes('borrow=${tvSession}'))`));
     await b.ev(`player.seekTo(${p})`);
     const backAt = Date.now();
     t.check('TV: skipping back into it plays that stream again', await b.waitFor(`player.s.sessionId === ${JSON.stringify(tvSession)} && !player.video().paused && player.video().currentTime > 0 && Math.abs(player.position() - ${p}) < 6`, 20000),

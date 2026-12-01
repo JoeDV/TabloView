@@ -619,7 +619,7 @@ async function checkForUpdate(force = false) {
     if (u.update_available) {
       $('#updateNoticeText').textContent = `Update available: ${u.latest}`;
       notice.href = u.download_url || '#';
-      notice.title = u.store ? 'Get it from the Microsoft Store' : u.notes ? `What's new: ${u.notes}` : 'Download the new version';
+      notice.title = u.store ? 'Get it from the Microsoft Store' : u.docker ? DOCKER_UPDATE_TEXT : u.notes ? `What's new: ${u.notes}` : 'Download the new version';
       notice.target = u.store ? '_self' : '_blank';
     }
     return u;
@@ -4551,6 +4551,9 @@ async function deleteWatchedForShow(el) {
   }
 }
 
+// Docker builds TabloView from its folder on the server: there's no image to pull
+const DOCKER_UPDATE_TEXT = 'To update, run these in TabloView’s folder on the server: git pull, then docker compose up -d --build (or unpack the new Linux download over the folder first, instead of git pull).';
+
 // A Store copy: a version released that the Store doesn't offer yet (it waits for Microsoft's approval)
 function storeWaitText(u) {
   return `TabloView ${u.published} is out (you have ${u.current}). The Microsoft Store offers it once Microsoft has approved it, usually within a day or two, and it may already be there: open the Store → Library → Get updates to check.`;
@@ -4565,6 +4568,9 @@ function updateStatusHtml() {
   }
   if (!u || !u.enabled) return '<span class="dim">Update checks aren’t set up for this copy</span>';
   const btn = ' <button class="btn btn-sm btn-ghost" data-action="check-update">Check now</button>';
+  if (u.update_available && u.docker) {
+    return `<span style="color:var(--accent);font-weight:600">Version ${esc(u.latest)} is available.</span> <span>${esc(DOCKER_UPDATE_TEXT)}</span>`;
+  }
   if (u.update_available) {
     return `<a href="${esc(u.download_url || '#')}" target="_blank" rel="noopener" style="color:var(--accent);font-weight:600">Version ${esc(u.latest)} is available, download</a>${u.notes ? `<div class="dim" style="font-size:12.5px;margin-top:4px">${esc(u.notes)}</div>` : ''}`;
   }
@@ -4845,7 +4851,9 @@ const player = {
           state.stream.offset = start;
         }
       }
-      res = res || await api(`/api/episodes/${encodeURIComponent(id)}/watch?transcode=true&start=${start}&captions=${state.captions ? 1 : 0}`, { method: 'POST' });
+      // A jump: the stream just set aside lends its session with the Tablo (asking again took about 2 s)
+      const lender = sameEpisode && (state.stream.parked || []).slice(-1)[0];
+      res = res || await api(`/api/episodes/${encodeURIComponent(id)}/watch?transcode=true&start=${start}&captions=${state.captions ? 1 : 0}${lender ? `&borrow=${lender.sessionId}` : ''}`, { method: 'POST' });
       // Overtaken by a newer start (quick jumps) or closed meanwhile: stop this one, or it runs on unused
       if (gen !== this.startGen || state.stream.episodeId !== id) {
         if (reuse && res.session_id === reuse.sessionId && state.stream.episodeId === id) this.park(res.session_id);
@@ -4855,8 +4863,11 @@ const player = {
       state.stream.sessionId = res.session_id;
       state.stream.captionsInVideo = res.captions !== false;
       if (!sameEpisode || !(state.stream.previewTimes || []).length) this.loadPreviews(id);
+      // A jump within the recording starts on its first converted piece, as the TV's player does: the
+      // conversion runs well ahead from there, and waiting for the buffer setting's 8 s added about
+      // 2.5 s to each jump past what's converted (a forum user's skips over commercials)
       this.start(res.stream_url, start && (resuming || typeof mode === 'number') ? `Resumed at ${fmtClock(start)}` : 'Recording',
-        start - state.stream.offset);
+        start - state.stream.offset, sameEpisode && typeof mode === 'number' ? Math.min(state.bufferTarget, 3) : null);
       state.stream.progressTimer = setInterval(() => this.saveProgress(), 30000);
     } catch (err) {
       if (err.status === 410) {
@@ -5766,9 +5777,9 @@ const player = {
 
   // Pre-buffer to the target before playing, then report buffer health. at: seconds into the stream to
   // start from (a stream set aside, played again where a jump landed)
-  start(url, label, at = 0) {
+  start(url, label, at = 0, startBuffer = null) {
     const video = this.video();
-    const target = state.bufferTarget;
+    const target = startBuffer || state.bufferTarget;
     this.teardown();
     pictureShape.apply(video, state.stream.shapeKey);
 

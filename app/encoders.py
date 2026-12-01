@@ -152,8 +152,11 @@ def choose(quality: str = "auto", prefer: Optional[str] = None) -> Dict[str, Any
 
 # Encoders that keep the broadcast's closed captions (FFmpeg's a53cc, on by default). AMD's and Apple's
 # have no such option and drop them: checked 2026-11-06 on the user's AMD mini PC, The Amazing Race
-# (CBS) converted with AMF had no captions where Quick Sync's copy had them
-CAPTIONS_KEPT = {"qsv", "nvenc", "cpu", "fastest"}
+# (CBS) converted with AMF had no captions where Quick Sync's copy had them. VAAPI's encoder writes them
+# too (its -sei option includes a53_cc by default); it was missing here only because it came later, and
+# split view's second channel, which always asks for captions, went to the CPU on Intel Linux servers
+# (a forum user's Docker box: 99% CPU with two channels)
+CAPTIONS_KEPT = {"qsv", "nvenc", "vaapi", "vaapi_lp", "cpu", "fastest"}
 
 
 def keeps_captions(enc: Optional[Dict[str, Any]]) -> bool:

@@ -66,8 +66,10 @@ EXPORT_STALL_SECONDS = 60
 # can't be set up, they read the recording directly at twice real time (faster starves live TV and
 # playback sharing the Tablo: unthrottled is about 6.5x).
 EXPORT_READRATE = 2
-# Recordings being watched read at most this fast (in real time), or _BUSY while live TV plays
-PLAYBACK_READRATE = 4
+# Recordings being watched read at most this fast (in real time), or _BUSY while live TV plays. 6 is
+# about as fast as the Tablo sends (6.5x unthrottled); at 4 a forum user's skips past commercials
+# caught up with the conversion in the first minutes (an NVIDIA card converting far faster than that)
+PLAYBACK_READRATE = 6
 PLAYBACK_READRATE_BUSY = 2
 EXPORT_NEAR_END = 0.9
 
@@ -138,7 +140,8 @@ class StreamSession:
         self.transcoded = False
         self.encoder: Optional[str] = None  # what converted it, e.g. "Intel Quick Sync" or "copy"
         self.stopped = False  # set when the player closes it, so the supervisor doesn't restart it
-        self.tablo_token: Optional[str] = None  # the Tablo's watch session, ended when this stops
+        self.tablo_token: Optional[str] = None  # the Tablo's watch session, ended when the last stream using it stops
+        self.airing_path: Optional[str] = None  # a recording's path on the Tablo (a jump can borrow its watch session)
         self.channel_id: Optional[str] = None  # live TV: the channel (to tell TabloView's own tuners apart)
         self.supervisor: Optional[asyncio.Task] = None
         self.reception = None  # live antenna channels: picture quality meter (app/reception.py)
@@ -352,7 +355,10 @@ class TranscodeManager:
             if sess.reception_task:
                 sess.reception_task.cancel()
             export_pace.close_relay(sess.relay)
-            if sess.tablo_token:
+            # A jump's stream can share the watch session of the one it was started from (see
+            # borrowable): the Tablo is told only when the last of them stops
+            shared = sess.tablo_token and any(s.tablo_token == sess.tablo_token for s in self.sessions.values())
+            if sess.tablo_token and not shared:
                 # Free the tuner on the Tablo now rather than when its session times out
                 from .tablo_client import tablo_manager
                 try:
@@ -498,7 +504,7 @@ class TranscodeManager:
         else:
             # Stay well ahead of playback without racing through the whole file: unthrottled, a
             # recording transcodes several times faster than real time and starves a live stream
-            # playing at the same time. With no live TV playing, up to 4x (exports go at 5x then): at 2x,
+            # playing at the same time. With no live TV playing, up to PLAYBACK_READRATE: at 2x,
             # a few skips past commercials outran what was converted, and each one started the stream again
             # A recording still in progress comes as a growing playlist, which FFmpeg treats as live TV
             # and joins 3 pieces from the end, at "now" (a forum user: the Windows app, like Tablo's
@@ -560,7 +566,9 @@ class TranscodeManager:
             *hls_args,
             "-hls_segment_filename", str(session_dir / "%05d.ts"),
             str(session_dir / "playlist.m3u8"),
-            *([] if live else self._preview_output(start, session_dir)),
+            # (Left out when the Tablo's own previews of the whole recording are here: it held the
+            # first piece of each jump back 1-2 s, FFmpeg keeping its two outputs in step)
+            *([] if live or plan.get("frame_previews") is False else self._preview_output(start, session_dir)),
         ]
 
     @staticmethod
@@ -572,7 +580,8 @@ class TranscodeManager:
                 str(session_dir / "p%05d.jpg")]
 
     async def start_browser_transcode(self, session_id: str, input_url: str, start: int = 0, live: bool = True,
-                                      passthrough: bool = False, away: bool = False, captions: bool = False) -> str:
+                                      passthrough: bool = False, away: bool = False, captions: bool = False,
+                                      frame_previews: bool = True) -> str:
         """Convert a Tablo stream into H.264/AAC HLS for the browser player.
 
         live=True keeps a rolling ~90 s window (live TV). For recordings (live=False) every segment is
@@ -595,6 +604,8 @@ class TranscodeManager:
             if sess.relay:
                 input_url = sess.relay.url
         plan = await asyncio.to_thread(self._video_plan, passthrough, away, captions)
+        if not frame_previews:
+            plan = {**plan, "frame_previews": False}
         if plan["smooth"] and (self.smooth_live_too_slow if live else self.smooth_recordings_too_slow):
             plan = {**plan, "smooth": False}  # this PC couldn't keep up with it earlier (see _supervise)
         sess.claimed = False if sess.claimed is None else sess.claimed
@@ -613,16 +624,19 @@ class TranscodeManager:
             sess.away = away
             sess.encoder = "copy" if plan["encoder"] is None else plan["encoder"]["label"]
 
-            # Wait up to 12 seconds for at least 2 segments, for a smooth start
+            # Wait up to 12 seconds for the first segments. Live TV waits for 2, for a smooth start; a
+            # recording converts well ahead of playback, so 1 will do (a second or so less "Starting…" at
+            # each jump past what's converted, which a forum user's skips over commercials ran into)
             ready = False
+            needed = 2 if live else 1
             for _ in range(30):
-                if playlist_output.exists() and playlist_output.stat().st_size > 0:
-                    try:
-                        if len(re.findall(r"\.ts", playlist_output.read_text(encoding="utf-8"))) >= 2:
-                            ready = True
-                            break
-                    except Exception:
-                        pass
+                if self._pieces(playlist_output) >= needed:
+                    if needed == 1 and self._pieces(playlist_output) < 2 and proc.poll() is None:
+                        # (a moment more: FFmpeg ending right after its only piece is the recording's
+                        # end, played and stopped as ended_short, not started again by _supervise)
+                        await asyncio.sleep(0.4)
+                    ready = True
+                    break
                 if proc.poll() is not None:
                     break
                 await asyncio.sleep(0.4)
@@ -630,7 +644,9 @@ class TranscodeManager:
             # Video written and FFmpeg gone: the end of the recording, less than two pieces of it (a jump
             # to its last seconds). The timeline previews' output got no frame and FFmpeg exited with an
             # error, and Quick Sync was taken for broken until TabloView restarted
-            ended_short = not ready and not live and proc.poll() is not None and self._playlist_seconds(session_dir) > 0
+            # (A recording is ready at one piece, so this is checked whether or not it counted as ready)
+            ended_short = (not live and proc.poll() is not None and self._playlist_seconds(session_dir) > 0
+                           and self._pieces(playlist_output) < 2)
             failed = not ready and not ended_short and proc.poll() not in (None, 0)
             if not failed or attempt == 1:
                 break
@@ -652,11 +668,31 @@ class TranscodeManager:
         away_note = f", away from home at {plan['size'][0]}p" if plan.get("size") else ""
         cc_note = ", for captions" if plan.get("for_captions") else ""
         print(f"[Transcode] Session {session_id[:8]}: {sess.encoder}{', 60 fps' if plan['smooth'] else ''}{away_note}{cc_note}")
-        if ready:
+        if ready and not ended_short:
             sess.supervisor = asyncio.create_task(self._supervise(sess, input_url, start, live, plan, session_dir))
         elif ended_short:
             self._end_playlist(session_dir)  # (all there is: the player plays it and stops)
         return f"/api/transcoded/{session_id}/playlist.m3u8"
+
+    @staticmethod
+    def _pieces(playlist: Path) -> int:
+        try:
+            return len(re.findall(r"\.ts", playlist.read_text(encoding="utf-8")))
+        except OSError:
+            return 0
+
+    async def borrowable(self, session_id: Optional[str], airing_path: str) -> Optional[StreamSession]:
+        """A stream of the same recording whose Tablo watch session a jump can use instead of asking the
+        Tablo for a new one (about 2 s of the wait), if the Tablo still serves its playlist. A playlist it
+        no longer serves would fail FFmpeg, and that failure would be taken for the encoder's."""
+        sess = self.sessions.get(session_id or "")
+        if not sess or sess.stopped or sess.live or not sess.tablo_token or sess.airing_path != airing_path:
+            return None
+        try:
+            resp = await self._http.get(sess.playlist_url, timeout=5)
+            return sess if resp.status_code == 200 and "#EXTM3U" in resp.text else None
+        except Exception:
+            return None
 
     def park_session(self, session_id: str) -> Optional[Dict[str, Any]]:
         """Set a recording's stream aside (see StreamSession.parked): its FFmpeg stops, so it doesn't take

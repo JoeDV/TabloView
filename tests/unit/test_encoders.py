@@ -66,9 +66,9 @@ class CommandTests(unittest.TestCase):
         self.assertNotIn("bwdif", c)
 
     def test_recordings_are_read_ahead_at_a_capped_rate(self):
-        # (4x with nothing else playing, 2x while live TV plays: see test_parked_streams)
+        # (6x with nothing else playing, 2x while live TV plays: see test_parked_streams)
         with mock.patch.object(transcode_manager, "live_tv_playing", return_value=False):
-            self.assertIn("-readrate 4", self.cmd(self.plan()))
+            self.assertIn("-readrate 6", self.cmd(self.plan()))
         with mock.patch.object(transcode_manager, "live_tv_playing", return_value=True):
             self.assertIn("-readrate 2", self.cmd(self.plan()))
         self.assertNotIn("-readrate", self.cmd(self.plan(), live=True))
@@ -142,9 +142,9 @@ class VaapiTests(unittest.TestCase):
         self.assertEqual(args[:2], ["-vf", "bwdif"])
         self.assertEqual(args[-2:], ["-pix_fmt", "nv12"])
 
-    def test_captions_use_the_cpu(self):
-        # h264_vaapi's caption support isn't checked, so captions on converts on the CPU
-        self.assertFalse(encoders.keeps_captions(self.enc()))
+    def test_captions_kept(self):
+        # h264_vaapi writes the broadcast's captions (-sei includes a53_cc by default): no CPU for them
+        self.assertTrue(encoders.keeps_captions(self.enc()))
 
 
 if __name__ == "__main__":

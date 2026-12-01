@@ -204,6 +204,7 @@ async def watch_episode(
     transcode: bool = Query(default=True, description="Transcode for browser video player"),
     start: int = Query(default=0, ge=0, description="Resume point in seconds"),
     captions: bool = Query(default=False, description="The player has captions on"),
+    borrow: Optional[str] = Query(default=None, description="A stream of this recording set aside by a jump"),
 ):
     """Obtain stream URL from Tablo and initialize proxy/transcoder session."""
     ep = get_episode_by_id(episode_id)
@@ -211,8 +212,12 @@ async def watch_episode(
         raise HTTPException(status_code=404, detail="Episode not found in database")
 
     airing_path = ep["path"]
+    # A jump past what's converted: the stream set aside still has a watch session with the Tablo, so
+    # this one uses it rather than asking the Tablo again
+    lender = await transcode_manager.borrowable(borrow, airing_path) if borrow else None
     try:
-        watch_data = await tablo_manager.get_airing_watch_url(airing_path)
+        watch_data = ({"playlist_url": lender.playlist_url, "token": lender.tablo_token} if lender
+                      else await tablo_manager.get_airing_watch_url(airing_path))
     except httpx.TransportError as e:
         # Refused or timed out: the Tablo sometimes stops answering for a minute or so
         print(f"[Watch] Tablo didn't answer the watch request for {airing_path}: {e!r}")
@@ -229,15 +234,20 @@ async def watch_episode(
 
     sess = transcode_manager.create_session(playlist_url)
     sess.tablo_token = watch_data.get("token")
+    sess.airing_path = airing_path
     # The whole recording's timeline previews, from the Tablo (one small file, cached per episode)
+    finished = ep.get("recording_state") == "finished"
     if watch_data.get("bif_url_hd"):
-        background.start(previews.fetch(ep["id"], watch_data["bif_url_hd"], ep.get("recording_state") == "finished"))
+        background.start(previews.fetch(ep["id"], watch_data["bif_url_hd"], finished))
 
     if transcode:
         try:
             stream_url = await transcode_manager.start_browser_transcode(
                 sess.session_id, playlist_url, start=start, live=False, captions=captions,
-                away=away_from_home(lanauth.client_address(request)))
+                away=away_from_home(lanauth.client_address(request)),
+                # The timeline's preview frames come from the Tablo's file once it's here (a finished
+                # recording's covers all of it); FFmpeg saving its own is for when it isn't
+                frame_previews=not (finished and previews.times(ep["id"])))
         except Exception as e:
             print(f"Transcode failed, falling back to direct proxy: {e}")
             stream_url = f"/api/hls/{sess.session_id}/playlist.m3u8"

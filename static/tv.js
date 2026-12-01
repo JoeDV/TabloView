@@ -1439,7 +1439,9 @@ const player = {
     s.offset = start;
     this.message('Starting…');
     try {
-      const res = await api(`/api/episodes/${encodeURIComponent(s.id)}/watch?transcode=true&start=${Math.floor(start)}&captions=${state.captions ? 1 : 0}`, { method: 'POST' });
+      // The stream just set aside lends its session with the Tablo (asking again took about 2 s)
+      const lender = (s.parked || []).slice(-1)[0];
+      const res = await api(`/api/episodes/${encodeURIComponent(s.id)}/watch?transcode=true&start=${Math.floor(start)}&captions=${state.captions ? 1 : 0}${lender ? `&borrow=${lender.sessionId}` : ''}`, { method: 'POST' });
       if (this.s !== s || s.gen !== gen) return this.stopById(res.session_id);  // closed, or overtaken
       s.sessionId = res.session_id;
       s.captionsInVideo = res.captions !== false;

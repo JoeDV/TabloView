@@ -23,6 +23,12 @@ def trusted_download(url) -> str:
     url = str(url or "").strip()
     return url if url.startswith(TRUSTED_DOWNLOADS) and not any(c in url for c in "\"'<> ") else RELEASE_DOWNLOAD_URL
 
+def in_docker() -> bool:
+    """Running in TabloView's Docker container. It's built from the source folder, so updating is git
+    pull and a rebuild; there's no image to pull (a forum user pulled one and stayed on 1.4.4)."""
+    return os.path.exists("/.dockerenv") or os.getenv("TABLOVIEW_DOCKER") == "1"
+
+
 CHECK_EVERY_SECONDS = 6 * 3600
 WAITING_CHECK_SECONDS = 30 * 60
 _cache: Dict[str, Any] = {"checked": 0.0, "result": None}
@@ -87,7 +93,7 @@ async def check_for_update(force: bool = False) -> Dict[str, Any]:
     url = "" if IS_STORE else update_url()
     base: Dict[str, Any] = {"current": APP_VERSION, "latest": None, "update_available": False,
                             "download_url": STORE_LINK if IS_STORE else None, "notes": None, "error": None,
-                            "enabled": bool(url) or IS_STORE, "store": IS_STORE}
+                            "enabled": bool(url) or IS_STORE, "store": IS_STORE, "docker": in_docker()}
     if not base["enabled"]:
         return base
     # Waiting for the Store to offer a released version: ask again sooner, as approval can come any

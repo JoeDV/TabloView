@@ -21,7 +21,7 @@ class CaptionEncoderTests(unittest.TestCase):
             return transcode_manager._video_plan(passthrough, away, captions)
 
     def test_which_encoders_keep_captions(self):
-        for name in ("qsv", "nvenc", "cpu", "fastest"):
+        for name in ("qsv", "nvenc", "vaapi", "vaapi_lp", "cpu", "fastest"):
             self.assertTrue(encoders.keeps_captions({"name": name}), name)
         for name in ("amf", "videotoolbox"):
             self.assertFalse(encoders.keeps_captions({"name": name}), name)
