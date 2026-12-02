@@ -100,6 +100,25 @@ class FillTests(unittest.TestCase):
         with mock.patch.object(tvmaze, "_get", side_effect=AssertionError("asked again")):
             self.assertEqual(asyncio.run(tvmaze.fill_missing()), 0)
 
+    def test_nothing_yet_asked_again_while_recent(self):
+        from datetime import timedelta, timezone
+        now = datetime.now(timezone.utc)
+        with get_connection() as conn:
+            conn.execute("UPDATE episodes SET air_date = ? WHERE id = 'ep_a'", ((now - timedelta(days=3)).strftime("%Y-%m-%dT%H:%MZ"),))
+            conn.execute("UPDATE episodes SET air_date = ? WHERE id = 'ep_b'", ((now - timedelta(days=40)).strftime("%Y-%m-%dT%H:%MZ"),))
+            for id, days in (("ep_a", 3), ("ep_b", 3)):
+                conn.execute("INSERT INTO tvmaze_episodes (episode_id, looked_at) VALUES (?, ?)", (id, (now - timedelta(days=days)).isoformat()))
+        dates = []
+
+        async def get(path, **params):
+            if path == "/search/shows":
+                return [result(6657, "The Price is Right", "1972-09-15")]
+            dates.append(params["date"])
+            return [{"season": 2026, "number": 180, "name": "Late", "airtime": ""}]
+        with mock.patch.object(tvmaze, "_get", get), mock.patch.object(tvmaze, "PAUSE", 0):
+            self.assertEqual(asyncio.run(tvmaze.fill_missing()), 1)
+        self.assertEqual(len(dates), 1)  # the recent one only; the old one (a rerun) is left
+
     def test_off_means_not_asked(self):
         save_settings({"tvmaze": False})
         self.addCleanup(save_settings, {"tvmaze": True})

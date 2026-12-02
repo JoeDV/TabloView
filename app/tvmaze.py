@@ -27,6 +27,8 @@ SHOW_DAYS_MISSING = 2    # ...or after 2 days when TVmaze didn't have it
 STATUS_SECONDS = 12 * 3600
 EPISODES_PER_RUN = 40    # numbers asked for after each library sync (TVmaze allows 20 requests in 10 s)
 PAUSE = 0.6
+RETRY_DAYS = 2           # a recording TVmaze had nothing for is asked again after 2 days...
+RECENT_DAYS = 21         # ...until it's 3 weeks old (a rerun or special stays without numbers)
 _status_cache: Dict[str, tuple] = {}
 _running = {"on": False}
 
@@ -180,14 +182,26 @@ async def fill_missing() -> int:
         return 0
     _running["on"] = True
     try:
+        now = datetime.now(timezone.utc)
         with get_connection() as conn:
-            asked = {r[0] for r in conn.execute("SELECT episode_id FROM tvmaze_episodes")}
+            # Nothing found is asked again every couple of days while the recording is recent: TVmaze
+            # lists daily shows a few days late (Price Is Right's Nov 30 wasn't there on Dec 1)
+            asked = {r[0]: (r[1] is not None, datetime.fromisoformat(r[2]))
+                     for r in conn.execute("SELECT episode_id, season, looked_at FROM tvmaze_episodes")}
             rows = conn.execute("""SELECT e.id, e.show_title, e.season_number, e.episode_number, e.title, e.air_date
                                    FROM episodes e JOIN shows s ON s.id = e.show_id
                                    WHERE coalesce(s.category, 'series') = 'series' AND e.air_date != ''""").fetchall()
-        todo = [dict(zip(("id", "show_title", "season_number", "episode_number", "title", "air_date"), r))
-                for r in rows if r[0] not in asked]
-        todo = [e for e in todo if needs_lookup(e)][:EPISODES_PER_RUN]
+
+        def ask(ep) -> bool:
+            if not needs_lookup(ep):
+                return False
+            if ep["id"] not in asked:
+                return True
+            found, at = asked[ep["id"]]
+            aired = datetime.fromisoformat(ep["air_date"].replace("Z", "+00:00"))
+            return not found and (now - at).days >= RETRY_DAYS and (now - aired).days <= RECENT_DAYS
+        todo = [e for e in (dict(zip(("id", "show_title", "season_number", "episode_number", "title", "air_date"), r))
+                            for r in rows) if ask(e)][:EPISODES_PER_RUN]
         found_count = 0
         for ep in todo:
             try:
