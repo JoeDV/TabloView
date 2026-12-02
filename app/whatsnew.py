@@ -13,6 +13,15 @@ from .settings import load_settings, save_settings
 
 # Newest first. Keep in step with packaging/release-notes.txt and the Store listing's "What's new".
 NOTES: Dict[str, List[str]] = {
+    "1.4.7": [
+        "Recordings your Tablo leaves without a season and episode number, or titles only \"Episode 8\", get them from TVmaze, matched by the day they aired: Jeopardy! shows its contestants and show number, and exports are named so Plex, Jellyfin and Kodi find them. Your Tablo's own numbers are never changed. Turn it off in Settings → General.",
+        "A show's page says when it has ended, or when it returns if that's past the guide's two weeks (\"Returns Jan 21\").",
+        "Where to stream: with your own free key from TMDB (Settings → General), a show's or movie's page says which services carry it, such as Peacock or Tubi. Without a key it's left out.",
+        "Skipping ahead in a recording past what's converted starts playing a few seconds sooner.",
+        "Moving from the Microsoft Store copy to the installer from GitHub brings over your sign-in, settings and library.",
+        "Starting a newer TabloView while an older copy is still running (in the tray, say) closes the older one, and the installer does the same; both ask first if it's playing, copying a recording or finding commercials.",
+        "In Docker, the update notice says how to update (git pull, then rebuild), and Linux PCs converting with VAAPI keep captions.",
+    ],
     "1.4.6": [
         "Settings → Playback has a new Video encoder choice: Automatic, one of the graphics chips that work on your PC, or the processor. Automatic now tries an NVIDIA card before Intel Quick Sync.",
         "Skipping in recordings is quicker: TabloView converts further ahead of where you're watching, and after a jump, skipping back to where you were plays at once, on the PC and on the TV.",

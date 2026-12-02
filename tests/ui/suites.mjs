@@ -979,11 +979,15 @@ export const SUITES = {
   },
 
   async seekhold(b, t) {
-    const shows = (await api('/api/shows')).shows;
-    const eps = (await api(`/api/shows/episodes?show_id=${encodeURIComponent(shows[0].id)}`)).episodes;
-    const ep = eps.find(e => e.recording_state === 'finished' && (e.duration || 0) >= 1500);
+    // Any show's (the first can be a new one with only a short or unfinished recording)
+    let ep, eps = [];
+    for (const show of (await api('/api/shows')).shows) {
+      eps = (await api(`/api/shows/episodes?show_id=${encodeURIComponent(show.id)}`)).episodes;
+      ep = eps.find(e => e.recording_state === 'finished' && (e.duration || 0) >= 1500);
+      if (ep) break;
+    }
     if (!ep) return t.skip('Searching a recording', 'needs a finished recording of 25 minutes or more');
-    await b.open(`#/show/${encodeURIComponent(shows[0].id)}`);
+    await b.open(`#/show/${encodeURIComponent(ep.show_id)}`);
     await b.waitFor(`document.querySelector('.ep-row')`);
     await b.ev(`player.playEpisode(${JSON.stringify(ep.id)}, 60)`);
     t.check('PC: the recording plays', await b.waitFor(`!$('#video').paused && $('#video').currentTime > 3`, 120000));

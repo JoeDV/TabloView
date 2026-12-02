@@ -14,7 +14,7 @@ from typing import Optional
 from pathlib import Path
 
 APP_NAME = "TabloView"
-APP_VERSION = "1.4.6"
+APP_VERSION = "1.4.7"
 
 # Update notices: a public URL to version.json ({"version", "download_url", "notes"}). It lives in a
 # secret GitHub gist (OneDrive share links can't be downloaded without signing in); build.ps1 writes
