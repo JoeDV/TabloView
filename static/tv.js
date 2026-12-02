@@ -151,7 +151,7 @@ function move(dir) {
     if (score < bestScore) { bestScore = score; best = el; }
   }
   if (best) focusEl(best);
-  else if (dir === 'left' && !rail && !dialogOpen()) focusRail();
+  else if (dir === 'left' && !rail && !dialogOpen() && !player.mini) focusRail();
 }
 
 // Channel ▲ ▼ (Page Up/Down) off the player: the highlight goes a screenful up or down. The browser
@@ -709,8 +709,18 @@ async function showLive() {
       if (groups.filter(g => g.name).length < 2 && !bigPlaylist()) { state.tvGroup = { name: ALL }; groups = null; }
     }
   } catch (err) { return failed(err, '#/live'); }
-  const view = liveView();
+  const view = player.mini ? 'guide' : liveView();
   const g = state.liveTab === 'extra' && state.tvGroup;
+  if (player.mini) {  // the Guide over live TV: room at the top for the picture and the details
+    const tabs = (act, value, label, on) => `<button class="btn f ${on ? 'primary' : ''}" data-act="${act}" data-tab="${value}" data-key="${act}-${value}">${label}</button>`;
+    setScreen(`<div class="mini-top"><div class="mini-info" id="miniInfo"></div></div>
+      <div class="subtabs">${tabs('live-tab', 'ota', 'Antenna', state.liveTab === 'ota')}${tabs('live-tab', 'fast', 'Streaming', state.liveTab === 'fast')}${((state.live && state.live.channels) || []).some(c => c.kind === 'extra') || (state.live && state.live.extra_left_out) ? tabs('live-tab', 'extra', 'More', state.liveTab === 'extra') : ''}
+        <span class="gap"></span><span class="dim mini-hint">OK on what's on now watches it · Back for full screen</span></div>
+      ${groups ? groupList(groups) : !liveChannels().length ? '<div class="empty">No channels here.</div>' : guideGrid()}`, '#/live');
+    if (groups) state.tvGroupsShown = true;
+    guideBox.info();
+    return;
+  }
   const groupLabel = g ? (g.name === STARRED ? '★ Starred channels' : g.name === ALL ? 'All channels' : g.name) : '';
   const tab = (act, key, value, label, on) => `<button class="btn f ${on ? 'primary' : ''}" data-act="${act}" data-${key}="${value}" data-key="${act}-${value}">${label}</button>`;
   setScreen(`<div class="subtabs">
@@ -786,7 +796,7 @@ function guideMove(cur, dir) {
     if (next) { state.guideAt = Number(next.dataset.start); focusEl(next); }
     else if (dir === 'right') guidePage(1, ch);
     else if (state.guidePage > 0) guidePage(-1, ch);
-    else focusRail();
+    else if (!player.mini) focusRail();
     return true;
   }
   // The time being looked at: kept while going up and down, so a long show doesn't pull it along
@@ -801,13 +811,96 @@ function guideMove(cur, dir) {
   return true;
 }
 
+// The Guide over live TV (Killah_G, 2026-12-01: "view the guide while tuned to a channel"): the
+// channel keeps playing in a box at the top left, the highlighted listing's details beside it, the
+// Guide below. It's the same stream made smaller, so no other tuner. Opened with the Guide key, G, or
+// the player's ☰ Guide button. OK on what's on now changes the box's channel; OK on the one playing,
+// or Back, goes full screen. A later listing offers Record, as in the Guide.
+const guideBox = {
+  async open() {
+    if (!player.open || player.s.kind !== 'live' || dual.on || player.mini) return;
+    player.hideControls();
+    const c = player.s.channel;
+    // The playing channel's own list (a streaming channel opens the Streaming tab)
+    if (c && (c.kind === 'ota' || c.kind === 'fast') && state.liveTab !== c.kind) {
+      state.liveTab = c.kind; state.tvGroup = null; state.tvGroups = null; state.tvGroupsShown = false;
+    }
+    guideFromNow();
+    player.mini = true;
+    document.body.classList.add('mini-guide');
+    $('#player').classList.add('mini');
+    await showLive();
+    if (!player.mini) return;  // closed while it loaded
+    const row = [...document.querySelectorAll('#epg .g-row')].find(r => r.dataset.ch === player.s.id);
+    const cell = row && (row.querySelector('.g-cell.now') || row.querySelector('.g-cell'));
+    if (cell) { state.guideAt = Date.now(); focusEl(cell); }
+    this.info();
+  },
+
+  close() {
+    if (!player.mini) return;
+    player.mini = false;
+    document.body.classList.remove('mini-guide');
+    $('#player').classList.remove('mini');
+    if (document.activeElement) document.activeElement.blur();
+    if (player.open) player.wake();
+  },
+
+  // OK on a channel's listing that's on now: that channel in the box, or full screen if it's playing
+  watch(chId) {
+    if (!player.mini) { player.tune(chId); return; }
+    if (chId === player.s.id) { this.close(); return; }
+    player.tune(chId).then(() => this.info());
+    this.info();
+  },
+
+  // The highlighted listing, beside the picture
+  info() {
+    const box = $('#miniInfo');
+    if (!box || !player.mini) return;
+    const cur = document.activeElement;
+    const row = cur && cur.closest ? cur.closest('#epg .g-row') : null;
+    const chId = row ? row.dataset.ch : player.s.id;
+    const c = allChannels().find(x => x.channel_id === chId) || player.s.channel;
+    if (!c) { box.innerHTML = ''; return; }
+    const a = row && cur.dataset.i !== undefined ? (c.airings || [])[Number(cur.dataset.i)] : !row ? nowNext(c).now : null;
+    const now = Date.now();
+    const playing = c.channel_id === player.s.id;
+    let when = '', bar = '';
+    if (a) {
+      const s = new Date(a.air_datetime).getTime(), e = s + (a.duration || 0) * 1000;
+      const on = s <= now && now < e;
+      when = `${on ? '' : `${fmt.dayLabel(a.air_datetime)}, `}${fmt.time(s)} – ${fmt.time(e)}${on ? ` · ${Math.max(1, Math.round((e - now) / 60000))} min left` : ''}`;
+      if (on && a.duration) bar = `<div class="now-bar"><div style="width:${Math.min(100, ((now - s) / (a.duration * 1000)) * 100)}%"></div></div>`;
+    }
+    const what = a ? [fmt.se(a.season_number, a.episode_number), a.episode_title && a.episode_title !== a.title ? a.episode_title : ''].filter(Boolean).join(' · ') : '';
+    box.innerHTML = `<div class="mini-kicker">${playing ? '▶ Playing · ' : ''}${esc([chNum(c), c.name].filter(Boolean).join(' '))}</div>
+      <div class="mini-title">${esc(a ? a.title : c.name)}${a && a.recording_now ? '<span class="rec">● REC</span>' : a && isRecording(a) ? '<span class="rec">●</span>' : a && a.is_new ? '<span class="tag new">NEW</span>' : ''}</div>
+      ${what ? `<div class="dim">${esc(what)}</div>` : ''}
+      ${when ? `<div class="mini-when">${esc(when)}</div>` : ''}${bar}
+      <p class="desc" id="miniDesc">${esc((a && (a.description || this.about[a.series_path])) || '')}</p>`;
+    // Antenna listings come without a description: the series' own, once the highlight rests on it
+    // (one request per series, remembered; a burst of requests makes the Tablo stop answering)
+    clearTimeout(this.aboutTimer);
+    const path = a && !a.description && a.series_path;
+    if (path && !(path in this.about)) {
+      this.aboutTimer = setTimeout(async () => {
+        try { this.about[path] = (await api(`/api/guide/series?path=${encodeURIComponent(path)}`)).description || ''; } catch { return; }
+        const d = $('#miniDesc');
+        if (d && document.activeElement === cur) d.textContent = this.about[path];
+      }, 500);
+    }
+  },
+  about: {},  // series path → its description
+};
+
 // OK on a listing: on now, watch it; later, record it (or not, if it's set to record)
 async function guideAiring(chId, i) {
   const c = allChannels().find(x => x.channel_id === chId);
   const a = c && (c.airings || [])[i];
   if (!a) return;
   const aStart = new Date(a.air_datetime).getTime(), aEnd = aStart + (a.duration || 0) * 1000;
-  if (aStart <= Date.now() && Date.now() < aEnd) { player.tune(chId); return; }
+  if (aStart <= Date.now() && Date.now() < aEnd) { guideBox.watch(chId); return; }
   if (c.kind === 'extra') return remindAiring(c, a, aStart, aEnd);
   const recordable = a.airing_id ? c.can_record : a.path && !a.path.startsWith('/channel/') && !a.path.startsWith('/cloud/');
   const on = isRecording(a);
@@ -1105,7 +1198,7 @@ const player = {
     this.controlList = dual.on
       ? [['pause', paused ? '▶ Play' : '❚❚ Pause'], ['layout', `Layout: ${DUAL_LAYOUT_NAMES[dual.layout]}`], cc, ['close2', `✕ Close ${other ? other.name : 'the other'}`], ['close', '✕ Close both']]
       : live
-      ? [['pause', paused ? '▶ Play' : '❚❚ Pause'], ['live', 'Back to live'], ...lastCh, ...replayCc, ...record, cc, ...shape, ...second, ['close', '✕ Close']]
+      ? [['guide', '☰ Guide'], ['pause', paused ? '▶ Play' : '❚❚ Pause'], ['live', 'Back to live'], ...lastCh, ...replayCc, ...record, cc, ...shape, ...second, ['close', '✕ Close']]
       : [...skipBreak, ['pause', this.video().paused ? '▶ Play' : '❚❚ Pause'], ['back', '◀◀ 10 s'], ...replayCc, ['fwd', '30 s ▶▶'], cc, ...shape, ['close', '✕ Close']];
     this.controlIndex = Math.min(index, this.controlList.length - 1);
     this.controls = true;
@@ -1162,6 +1255,7 @@ const player = {
     if (what === 'second') { this.hideControls(); dual.pick(); return; }
     if (what === 'close2') { this.hideControls(); dual.closeOther(); return; }
     if (what === 'lastch') { this.hideControls(); this.lastChannel(); return; }
+    if (what === 'guide') { this.hideControls(); guideBox.open(); return; }
     if (what === 'replaycc') { this.hideControls(); this.whatDidTheySay(); return; }
     if (what === 'layout') {
       dual.cycleLayout();
@@ -1816,6 +1910,7 @@ const player = {
 
   close(keepalive = false) {
     if (!this.open) return;
+    guideBox.close();
     if (APP) APP.setPlaying(false);
     dual.stop(keepalive);
     if (this.tempCcTimer) {
@@ -2190,6 +2285,8 @@ const APP = window.TabloViewApp || null;
 const BACK_KEYS = ['Escape', 'Backspace', 'BrowserBack', 'GoBack'];
 // Android's Back (4), browsers' Back (166), LG webOS (461), Samsung Tizen (10009)
 const isBack = e => BACK_KEYS.includes(e.key) || [4, 8, 27, 166, 461, 10009].includes(e.keyCode);
+// A remote's Guide key: Android TV (172), LG webOS (458), Samsung Tizen (10073)
+const isGuideKey = e => e.key === 'Guide' || [172, 458, 10073].includes(e.keyCode);
 
 // The app's Back button: do what Back does here, or say there's nothing to go back to (the app
 // then closes, as Back on an app's first screen does): on Home, with the menu open
@@ -2208,7 +2305,11 @@ function onKey(e) {
 
   if (dialogDone && isBack(e)) { e.preventDefault(); dialogDone(null); return; }
 
-  if (player.open && $('#dialog').classList.contains('hidden')) {
+  // The Guide over live TV: its arrows, Channel ▲ ▼ and OK are the Guide's (below); Back goes full screen
+  if (player.open && player.mini && $('#dialog').classList.contains('hidden')) {
+    if (isBack(e) || isGuideKey(e)) { e.preventDefault(); guideBox.close(); return; }
+    if (k === 'MediaPlayPause' || k === ' ') { e.preventDefault(); player.togglePlay(); return; }
+  } else if (player.open && $('#dialog').classList.contains('hidden')) {
     // Picking a second channel: ▲ ▼ through the list, ◀ ▶ a list at a time, OK adds it, Back cancels
     if (dual.picking) {
       e.preventDefault();
@@ -2256,7 +2357,9 @@ function onKey(e) {
       PageUp: () => live && player.surf(-1), PageDown: () => live && player.surf(1),
       w: () => player.whatDidTheySay(), W: () => player.whatDidTheySay(),
       b: () => live && player.lastChannel(), B: () => live && player.lastChannel(),
+      g: () => live && guideBox.open(), G: () => live && guideBox.open(),
     };
+    if (live && isGuideKey(e)) { e.preventDefault(); guideBox.open(); return; }
     if (keys[k]) { e.preventDefault(); keys[k](); player.wake(); return; }
     if (isBack(e)) { e.preventDefault(); player.exit(); }
     return;
@@ -2289,7 +2392,8 @@ function onClick(e) {
   const pick = e.target.closest('[data-pick]');
   if (pick && dual.picking) { dual.choosePick(Number(pick.dataset.pick)); return; }
   if (dual.on && !player.controls && e.target.closest('#video2')) { dual.hear('second'); return; }
-  if (player.open && !player.controls && e.target.closest('#player')) { player.showControls(); return; }
+  if (player.mini && e.target.closest('#player')) { guideBox.close(); return; }
+  if (player.open && !player.mini && !player.controls && e.target.closest('#player')) { player.showControls(); return; }
   // The logo opens or closes the menu with its names; a tap anywhere else closes it
   const rail = $('#rail');
   if (e.target.closest('.rail-brand')) { rail.classList.toggle('open'); return; }
@@ -2311,7 +2415,7 @@ function onClick(e) {
   if (act === 'skip-break') { player.skipBreak(); return; }
   if (act === 'play-resume' || act === 'play-start') player.playEpisode(el.dataset.id, { from: act === 'play-resume' ? 'resume' : 'start' });
   else if (['watchlist', 'watched', 'protect', 'delete'].includes(act)) episodeAction(act, el.dataset.id);
-  else if (act === 'tune') player.tune(el.dataset.id);
+  else if (act === 'tune') guideBox.watch(el.dataset.id);
   else if (act === 'run') startRun(Number(el.dataset.from), el.dataset.how);
   else if (act === 'run-from') startRun(Number(el.dataset.from));
   else if (act === 'live-tab') {
@@ -2530,6 +2634,7 @@ function init() {
   for (const ev of ['pause', 'play', 'seeked']) player.video().addEventListener(ev, () => { player.keepOneTrack(); player.placeCaptions(); });
   dual.video().textTracks.addEventListener('addtrack', () => dual.apply());
   window.addEventListener('hashchange', route);
+  document.addEventListener('focusin', () => { if (player.mini) guideBox.info(); });
   window.addEventListener('resize', () => {
     if (player.open) applyShape(player.video(), player.s.shapeKey);
     if (dual.on) applyShape(dual.video(), dual.s.id);

@@ -781,6 +781,39 @@ export const SUITES = {
 
   // TV view: two channels at once, with the remote's keys. Streaming channels, so no antenna tuner
   // is taken; still plays for real, so only with TABLOVIEW_ALLOW_TUNE=1
+  // The Guide over live TV (Killah_G): the channel in a box, the Guide below, OK changes the box's channel
+  async tvguidebox(b, t) {
+    if (!process.env.TABLOVIEW_ALLOW_TUNE) return t.skip('TV: the Guide over live TV', 'set TABLOVIEW_ALLOW_TUNE=1 to play for real');
+    await b.send('Emulation.setFocusEmulationEnabled', { enabled: true });  // (focus events, as on a TV)
+    await b.send('Page.navigate', { url: `${BASE}/tv#/live` });
+    await b.waitFor(`typeof guideBox !== 'undefined' && state.live`, 30000);
+    await b.ev(`state.liveTab = 'fast'`);
+    const chans = await b.ev(`liveChannels().filter(c => nowNext(c).now).slice(0, 2).map(c => c.channel_id)`);
+    if (chans.length < 2) return t.skip('TV: the Guide over live TV', 'fewer than 2 streaming channels with listings');
+    const key = k => b.ev(`document.dispatchEvent(new KeyboardEvent('keydown', { key: ${JSON.stringify(k)}, bubbles: true }))`);
+    await b.ev(`player.tune(${JSON.stringify(chans[0])})`);
+    t.check('TV: a channel plays', await b.waitFor(`!player.video().paused && player.video().currentTime > 2`, 60000));
+    await key('Enter'); await sleep(300);
+    t.check('TV: OK offers ☰ Guide first', await b.ev(`player.controlList[0][0] === 'guide'`));
+    await key('Enter');
+    t.check('TV: Guide opens with the channel still playing in its box', await b.waitFor(`player.mini && document.activeElement && document.activeElement.closest('#epg') && $('#player').classList.contains('mini')`, 15000)
+      && await b.ev(`!player.video().paused && $('#player').getBoundingClientRect().width < innerWidth / 2`));
+    t.check('TV: the playing channel is highlighted, its details beside the box', await b.ev(`document.activeElement.closest('.g-row').dataset.ch === player.s.id && /Playing/.test($('#miniInfo').textContent)`));
+    const row = await b.ev(`[...document.querySelectorAll('#epg .g-row')].map(r => r.dataset.ch)`);
+    const target = chans[1];
+    // Down to the second channel's row, then OK on what's on now there
+    for (let i = 0; i < row.indexOf(target) - row.indexOf(chans[0]); i++) { await key('ArrowDown'); await sleep(150); }
+    t.check('TV: the details follow the highlight', await b.ev(`document.activeElement.closest('.g-row').dataset.ch === ${JSON.stringify(target)} && !/Playing/.test($('#miniInfo').textContent)`));
+    await key('Enter');
+    t.check('TV: OK on what is on now plays it in the box', await b.waitFor(`player.mini && player.s.id === ${JSON.stringify(target)} && player.s.sessionId && player.video().currentTime > 2`, 60000));
+    await key('GoBack');
+    t.check('TV: Back goes full screen', await b.ev(`!player.mini && player.open && !$('#player').classList.contains('mini') && !document.body.classList.contains('mini-guide')`));
+    await key('g'); await sleep(1500);
+    t.check('TV: G opens it too', await b.ev(`player.mini`));
+    await key('GoBack'); await key('GoBack'); await sleep(1200);
+    t.check('TV: Back again closes the player', await b.ev(`!player.open`));
+  },
+
   async tvdual(b, t) {
     if (!process.env.TABLOVIEW_ALLOW_TUNE) return t.skip('TV: two channels at once', 'set TABLOVIEW_ALLOW_TUNE=1 to play for real');
     await b.send('Page.navigate', { url: `${BASE}/tv#/live` });
