@@ -13,7 +13,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import List, Literal, Optional
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from ..config import APP_NAME, APP_VERSION, IS_PACKAGED, IS_STORE, FFMPEG_PATH, HOME_DIR, DOWNLOADS_DIR, real_home_dir
@@ -59,7 +59,7 @@ class SettingsUpdate(BaseModel):
     home_hidden: Optional[List[HomeSection]] = Field(default=None, max_length=20)
 
 
-PRIVATE_SETTINGS = ("lan_pin", "lan_secret", "plex_token", "plex_server", "claude_api_key")
+PRIVATE_SETTINGS = ("lan_pin", "lan_secret", "plex_token", "plex_server", "claude_api_key", "tmdb_key")
 MAX_PICTURE_SHAPES = 500  # far more channels than a lineup has; keeps settings.json small
 
 
@@ -466,7 +466,7 @@ async def get_settings(request: Request):
     return {**settings, "can_apply_now": hasattr(request.app.state, "request_restart"),
             # The Anthropic key itself never leaves this PC: only whether there is one, and its last failure
             "claude_key_set": bool(all_settings.get("claude_api_key")), "claude_error": claude_ads.status["error"],
-            "claude_last_cost": claude_ads.status["last_cost"]}
+            "claude_last_cost": claude_ads.status["last_cost"], "tmdb_key_set": bool(all_settings.get("tmdb_key"))}
 
 
 class ClaudeKeyRequest(BaseModel):
@@ -492,6 +492,34 @@ async def set_claude_key(body: ClaudeKeyRequest, request: Request):
     claude_ads.status["error"] = None
     commercials._summary_cache["at"] = 0.0  # the status line counts the recordings to redo at once
     return {"claude_key_set": True}
+
+
+class TmdbKeyRequest(BaseModel):
+    key: Optional[str] = Field(default=None, max_length=400)  # None or "": forget the key
+
+
+@router.post("/settings/tmdb_key")
+async def set_tmdb_key(body: TmdbKeyRequest, request: Request):
+    """Save the user's own TMDB key (checked with TMDB first), or forget it. On this PC only."""
+    _only_this_pc(request)
+    from .. import tmdb
+    key = (body.key or "").strip()
+    tmdb.forget()
+    if not key:
+        save_settings({"tmdb_key": None})
+        return {"tmdb_key_set": False}
+    problem = await tmdb.check_key(key)
+    if problem:
+        raise HTTPException(status_code=400, detail=problem)
+    save_settings({"tmdb_key": key})
+    return {"tmdb_key_set": True}
+
+
+@router.get("/streaming")
+async def streaming_on(title: str = Query(..., max_length=200), year: Optional[int] = None, kind: str = "tv"):
+    """Where a show (kind tv) or movie is streaming in the US, with the user's TMDB key; null without one."""
+    from .. import tmdb
+    return {"streaming": await tmdb.streaming(title, year, kind)}
 
 
 @router.post("/settings")

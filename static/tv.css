@@ -123,6 +123,10 @@ h2 { font-size: 1.7vw; margin: 2.4vw 0 1.2vw; color: var(--dim); font-weight: 60
 .show-head h1 { font-size: 3vw; margin-bottom: 0.6vw; }
 .desc { color: var(--dim); line-height: 1.5; margin: 1vw 0 0; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 
+.streaming { color: var(--dim); margin: 0.8vw 0 0; font-size: 1.3vw; }
+.streaming:empty { display: none; }
+.streaming b { color: var(--text); font-weight: 600; }
+
 /* A recording's page: picture on the right, what it is and what you can do on the left */
 .detail { display: flex; gap: 3vw; align-items: flex-start; margin-top: 2vw; }
 .detail-body { flex: 1; min-width: 0; }

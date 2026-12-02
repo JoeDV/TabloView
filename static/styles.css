@@ -394,6 +394,9 @@ img { display: block; }
 .hero-desc { color: var(--text-2); margin-top: 12px; max-width: 760px; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; cursor: pointer; }
 .hero-desc.expanded { -webkit-line-clamp: unset; }
 .hero-actions { display: flex; gap: 10px; margin-top: 18px; flex-wrap: wrap; align-items: center; }
+.hero-streaming { display: flex; gap: 8px; align-items: center; margin-top: 12px; color: var(--text-2); font-size: 13px; }
+.hero-streaming:empty { display: none; }
+.hero-streaming b { color: var(--text); font-weight: 600; }
 .hero-rules { display: flex; gap: 18px; margin-top: 14px; flex-wrap: wrap; align-items: center; }
 .rule-field { display: inline-flex; align-items: center; gap: 8px; color: var(--text-2); font-size: 13px; }
 .select-sm { height: 30px; font-size: 13px; padding-left: 10px; }

@@ -29,7 +29,7 @@ KIND = "TabloView backup"
 NOT_MOVED = {
     "lan_pin", "lan_secret", "lan_generation", "allow_lan", "port", "closing_notice_shown",
     "plex_client_id", "plex_token", "plex_server",
-    "claude_api_key", "claude_key_added", "claude_error", "claude_last_cost",
+    "claude_api_key", "claude_key_added", "claude_error", "claude_last_cost", "tmdb_key",
     "last_seen_version", "long_logo_breaks_redone", "commercial_redo",
 }
 # Tables copied as they are: (table, key column)

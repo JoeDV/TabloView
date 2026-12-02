@@ -1399,10 +1399,40 @@ function showHero({ s, eps, g, where }) {
           <div class="hero-stats">${stats}</div>
           ${desc ? `<p class="hero-desc" data-action="toggle-desc" title="Click to expand">${esc(desc)}</p>` : ''}
           <div class="hero-actions">${actions}<span id="seriesLinkSlot" style="display:contents">${g ? seriesLinks(g, s, where) : ''}</span></div>
+          ${streamingSlot(title, (s && s.category) || (g && g.category), g && g.orig_air_date)}
           ${rules}
         </div>
       </div>
     </div>`;
+}
+
+// Where the show or movie is streaming (TMDB, with the user's own key; nothing without one). Asked once
+// per title while the page is open: the page repaints often, and the answer fills the slot when it comes.
+const streamingAnswers = {};
+function streamingSlot(title, category, premiered) {
+  if (!title || category === 'sports') return '';
+  const kind = category === 'movies' ? 'movie' : 'tv';
+  const year = /^\d{4}/.test(premiered || '') ? Number(String(premiered).slice(0, 4)) : '';
+  const k = `${kind}|${title}|${year}`;
+  if (!(k in streamingAnswers)) {
+    streamingAnswers[k] = null;
+    api(`/api/streaming?title=${encodeURIComponent(title)}&kind=${kind}${year ? `&year=${year}` : ''}`)
+      .then(r => {
+        streamingAnswers[k] = r.streaming;
+        const slot = $('#streamingSlot');
+        if (slot && slot.dataset.key === k) slot.innerHTML = streamingHtml(r.streaming);
+      })
+      .catch(() => { delete streamingAnswers[k]; });
+  }
+  return `<div class="hero-streaming" id="streamingSlot" data-key="${esc(k)}">${streamingHtml(streamingAnswers[k])}</div>`;
+}
+
+function streamingHtml(a) {
+  if (!a || !a.services || !a.services.length) return '';
+  const names = a.services.map(s => `<b>${esc(s.name)}</b>${s.free ? ' <span class="dim">(free)</span>' : ''}`).join(', ');
+  // JustWatch has the listings (TMDB's terms ask for the credit); the link is TMDB's page with every
+  // way to watch it, rent and buy too, each linked to the service
+  return `${icon('tv', 15)}<span>Streaming on ${names}${a.link ? ` · <a href="${esc(a.link)}" target="_blank" rel="noopener">All ways to watch</a>` : ''} <span class="dim">(listings from JustWatch)</span></span>`;
 }
 
 // The series recording button, and a link to the other page about the show
@@ -1735,6 +1765,47 @@ async function claudeKeyDialog() {
       };
       el.querySelector('#claudeKeyForm').addEventListener('submit', save);
       el.querySelector('#saveClaudeKey').addEventListener('click', save);
+    },
+  });
+  return saved;
+}
+
+// The user's own TMDB key, for where shows are streaming (checked with TMDB on saving)
+async function tmdbKeyDialog() {
+  let saved = false;
+  await openModal(`
+    <form class="dialog-body" id="tmdbKeyForm">
+      <div class="dialog-title">Where to stream</div>
+      <div class="dialog-text">Paste your API Read Access Token or API key from TMDB (themoviedb.org → Settings → API; a free account). It stays on this PC and is only sent to TMDB.</div>
+      <input class="input" id="tmdbKey" type="password" placeholder="eyJ… or the 32-character API key" autocomplete="off" spellcheck="false" data-autofocus style="margin-top:14px;width:100%">
+      <div class="pin-error" id="tmdbKeyError"></div>
+    </form>
+    <div class="dialog-foot">
+      <button class="btn" data-action="modal-cancel">Cancel</button>
+      <button class="btn btn-primary" id="saveTmdbKey">Save key</button>
+    </div>`, {
+    onReady: el => {
+      const save = async e => {
+        e && e.preventDefault();
+        const key = el.querySelector('#tmdbKey').value.trim();
+        if (!key) { el.querySelector('#tmdbKeyError').textContent = 'Paste your key.'; return; }
+        const btn = el.querySelector('#saveTmdbKey');
+        btn.disabled = true;
+        btn.textContent = 'Checking…';
+        try {
+          await api('/api/settings/tmdb_key', { method: 'POST', body: JSON.stringify({ key }) });
+          saved = true;
+          Object.keys(streamingAnswers).forEach(k => delete streamingAnswers[k]);
+          toast('Show pages now say where they’re streaming', 'success');
+          closeModal(true);
+        } catch (err) {
+          el.querySelector('#tmdbKeyError').textContent = err.message;
+          btn.disabled = false;
+          btn.textContent = 'Save key';
+        }
+      };
+      el.querySelector('#tmdbKeyForm').addEventListener('submit', save);
+      el.querySelector('#saveTmdbKey').addEventListener('click', save);
     },
   });
   return saved;
@@ -4025,6 +4096,11 @@ PAGES.settings = async (r, token) => {
         <button class="btn btn-sm" data-action="refresh-library">${icon('refresh', 15)}Sync recordings</button>
         <button class="btn btn-sm" data-action="sync-guide">${icon('guide', 15)}Refresh guide</button>`)}`);
 
+  const streamingCard = setCard('Where to stream', '', `
+      ${setRow(`Show where shows are streaming ${settings.tmdb_key_set ? '<span class="set-pill ok">On</span>' : '<span class="set-pill">Off</span>'}`, 'A show’s or movie’s page says which services carry it in the US, such as Peacock or Tubi: handy for an episode that didn’t record. With your own free key from TMDB (themoviedb.org → Settings → API). Titles are sent to TMDB; the key stays on this PC. Without a key this is left out.',
+        !info.this_computer ? '<span class="dim">From the computer running it</span>'
+        : `<button class="btn btn-sm" data-action="tmdb-key">${settings.tmdb_key_set ? 'Change key' : 'Add TMDB key'}</button>
+         ${settings.tmdb_key_set ? '<button class="btn btn-sm btn-ghost" data-action="tmdb-key-remove">Remove</button>' : ''}`)}`);
   const appearance = setCard('Appearance', 'On this computer.', `
       ${setRow('Channel logos', 'The stations’ own logos, or all in white.',
         setSelect('logo-style', [['color', 'In color'], ['white', 'All white']], settings.logo_style === 'white' ? 'white' : 'color'))}
@@ -4159,6 +4235,7 @@ PAGES.settings = async (r, token) => {
         <dt>Updates</dt><dd>${updateStatusHtml()}</dd>
         <dt>Playback engine</dt><dd>${info.ffmpeg_found ? 'FFmpeg ready' : '<span style="color:var(--warn)">FFmpeg not found: in-browser playback and MP4 export won’t work. VLC still works.</span>'}</dd>
         <dt>App data</dt><dd>${esc(info.data_dir || '')}</dd>
+        ${settings.tmdb_key_set ? '<dt>Streaming data</dt><dd>From TMDB and JustWatch. This product uses the TMDB API but is not endorsed or certified by TMDB.</dd>' : ''}
       </dl>`);
   const diagnostics = setCard('Diagnostics', 'For a forum post or a GitHub issue when something isn’t working.', `
       ${info.this_computer ? setRow('Copy diagnostics', 'Versions, your Tablo, settings and the end of TabloView’s log, without your sign-in details, email or Windows user name.',
@@ -4177,7 +4254,7 @@ PAGES.settings = async (r, token) => {
     setRow('Nothing to show yet', 'This fills in as your Tablo records.'));
 
   const SECTIONS = {
-    general: ['General', 'Your Tablo, keeping the library up to date, and how TabloView looks.', tablo + library + appearance],
+    general: ['General', 'Your Tablo, keeping the library up to date, and how TabloView looks.', tablo + library + streamingCard + appearance],
     playback: ['Playback', 'Picture and what happens as you watch.', picture + watching],
     commercials: ['Commercials & dropouts', 'Finding and skipping commercial breaks, and parts a weak signal broke up.', skipping + finding],
     live: ['Live TV', 'Channels beyond your Tablo’s, and your Tablo’s in other apps.', more + tunerCard],
@@ -6849,6 +6926,15 @@ const ACTIONS = {
     </div>`),
   'set-pin': async () => { if (await setPinDialog()) route(); },
   'claude-key': async () => { if (await claudeKeyDialog()) route(); },
+  'tmdb-key': async () => { if (await tmdbKeyDialog()) route(); },
+  'tmdb-key-remove': async () => {
+    try {
+      await api('/api/settings/tmdb_key', { method: 'POST', body: JSON.stringify({ key: null }) });
+      Object.keys(streamingAnswers).forEach(k => delete streamingAnswers[k]);
+      toast('Key removed: show pages no longer say where they’re streaming');
+      route();
+    } catch (err) { toast(err.message, 'error'); }
+  },
   'show-commercials-redo': async () => {
     const s = state.show;
     try {

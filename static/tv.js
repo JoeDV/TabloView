@@ -386,6 +386,7 @@ function renderShow(id) {
       <h1>${esc(d.show_title || show.title || '')}</h1>
       <div class="dim">${all.length === 1 ? '1 recording' : `${all.length} recordings`}${unwatched ? ` · ${unwatched} not watched` : ''}</div>
       ${show.description ? `<p class="desc">${esc(show.description)}</p>` : ''}
+      ${streamingLine(d.show_title || show.title, show.category)}
       ${deletable ? `<div class="actions" style="margin-top:1vw"><button class="btn f" data-act="delete-watched" data-show="${esc(id)}" data-count="${deletable}" data-key="delete-watched">Delete watched (${deletable})</button></div>` : ''}
     </div>
     ${seasons.length > 1 ? `<div class="subtabs">${seasons.map(n => `<button class="btn f ${n === season ? 'primary' : ''}" data-act="season" data-show="${esc(id)}" data-season="${n}" data-key="season-${n}">${n ? `Season ${n}` : 'Other'}</button>`).join('')}</div>` : ''}
@@ -397,6 +398,31 @@ function renderShow(id) {
           <div class="meta">${esc([e.air_date ? fmt.day(e.air_date) : '', e.duration ? fmt.mins(e.actual_duration || e.duration) : '', timeLeft(e), e.channel_name].filter(Boolean).join(' · '))}</div></div>
       </button>`;
     }).join('')}</div>` : '<div class="empty">No recordings left.</div>'}`, '#/library');
+}
+
+// Where the show is streaming, as on the PC (TMDB, only when the PC has the user's own key). Asked once
+// per title; the answer fills the line when it comes. Plain text: there's nothing to click on a TV.
+const streamingAnswers = {};
+function streamingLine(title, category) {
+  if (!title || category === 'sports') return '';
+  const kind = category === 'movies' ? 'movie' : 'tv';
+  const k = `${kind}|${title}`;
+  if (!(k in streamingAnswers)) {
+    streamingAnswers[k] = null;
+    api(`/api/streaming?title=${encodeURIComponent(title)}&kind=${kind}`)
+      .then(r => {
+        streamingAnswers[k] = r.streaming;
+        const line = $('#streaming');
+        if (line && line.getAttribute('data-for') === k) line.innerHTML = streamingText(r.streaming);
+      })
+      .catch(() => { delete streamingAnswers[k]; });
+  }
+  return `<p class="streaming" id="streaming" data-for="${esc(k)}">${streamingText(streamingAnswers[k])}</p>`;
+}
+
+function streamingText(a) {
+  if (!a || !a.services || !a.services.length) return '';
+  return `Streaming on ${a.services.map(s => `<b>${esc(s.name)}</b>${s.free ? ' (free)' : ''}`).join(', ')} <span class="dim">(listings from JustWatch)</span>`;
 }
 
 // A show's watched recordings, all at once (protected ones are kept, as on the PC)
