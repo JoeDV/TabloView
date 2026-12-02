@@ -62,7 +62,7 @@ def _setup_logging():
 if sys.stdout is None or getattr(sys, "frozen", False):
     _setup_logging()
 
-from app.config import APP_NAME, APP_VERSION, DOWNLOADS_DIR, IS_STORE, LOG_DIR, STORE_LINK  # noqa: E402
+from app.config import APP_NAME, APP_VERSION, CARRIED_OVER, DOWNLOADS_DIR, IS_STORE, LOG_DIR, STORE_LINK  # noqa: E402
 from app.settings import load_settings, save_settings, exports_dir  # noqa: E402
 from app import notifications, presence, startup, updates  # noqa: E402
 
@@ -238,6 +238,8 @@ def open_folder(path):
 
 
 def main():
+    if CARRIED_OVER:
+        print("[Launcher] First start: brought over the Store copy's sign-in, settings and library")
     settings = load_settings()
     preferred = int(settings.get("port", 7070))
     # Started by Windows at sign-in: stay in the tray instead of opening the browser

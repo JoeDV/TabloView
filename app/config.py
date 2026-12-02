@@ -10,6 +10,7 @@ Two layouts:
 import os
 import sys
 import shutil
+from typing import Optional
 from pathlib import Path
 
 APP_NAME = "TabloView"
@@ -93,6 +94,51 @@ for _d in (DATA_DIR, TRANSCODE_DIR, DOWNLOADS_DIR, IMAGE_CACHE_DIR, LOG_DIR):
 CONFIG_FILE = DATA_DIR / "config.json"
 SETTINGS_FILE = DATA_DIR / "settings.json"
 DB_FILE = DATA_DIR / "tablo_cache.db"
+
+# The Store copy's package family (fixed by its signing): an installed copy finds the Store copy's
+# folder by it
+STORE_FAMILY = "JoeDelVecchio.TabloViewforTabloTV_g5wdpq6xj85dj"
+# What's carried over: sign-in, settings (keys too), the library and what TabloView has found in it.
+# Not pictures, previews or logs: they come back by themselves.
+CARRIED_FILES = ("config.json", "settings.json", "lan_activity.json")
+
+
+def carry_over_from_store(data_dir: Path = DATA_DIR, local: Optional[Path] = None) -> bool:
+    """A copy from the installer starting for the first time, with the Store copy used on this PC:
+    takes the Store copy's settings, sign-in and library, so nothing is set up again (a forum user
+    moving from the Store copy to the GitHub one, 2026-12-01). The two can't share a folder: Windows
+    keeps the Store copy's in its package. Done once, only when this copy has nothing of its own."""
+    if (data_dir / "settings.json").exists() or (data_dir / "config.json").exists():
+        return False
+    local = local or Path(os.getenv("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
+    src = local / "Packages" / STORE_FAMILY / "LocalCache" / "Local" / APP_NAME / "data"
+    if not any((src / f).is_file() for f in CARRIED_FILES):
+        return False
+    import sqlite3
+    for f in CARRIED_FILES:
+        if (src / f).is_file():
+            shutil.copyfile(src / f, data_dir / f)
+    db = src / "tablo_cache.db"
+    if db.is_file() and not (data_dir / db.name).exists():
+        # SQLite's own copy: whole and consistent even if the Store copy is running
+        s = d = None
+        try:
+            s = sqlite3.connect(f"{db.as_uri()}?mode=ro", uri=True)
+            d = sqlite3.connect(data_dir / db.name)
+            s.backup(d)
+        except sqlite3.Error:
+            if d:
+                d.close()
+                d = None
+            (data_dir / db.name).unlink(missing_ok=True)  # the library is read from the Tablo again
+        finally:
+            for c in (s, d):
+                if c:
+                    c.close()
+    return True
+
+
+CARRIED_OVER = IS_PACKAGED and not IS_STORE and sys.platform == "win32" and carry_over_from_store()
 
 # Only for running app.main directly; the launcher and start scripts choose (localhost unless network access is on)
 HOST = os.getenv("HOST", "127.0.0.1")
