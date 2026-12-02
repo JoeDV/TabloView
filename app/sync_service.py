@@ -15,7 +15,7 @@ import httpx
 
 from .tablo_client import tablo_manager
 from .notifications import check_all
-from . import background, cleanup, rerecord, returning, signal_health
+from . import background, cleanup, rerecord, returning, signal_health, tvmaze
 from .database import (
     save_guide_shows,
     save_library,
@@ -323,6 +323,8 @@ class LibrarySyncService:
             # 5. Commit to database
             print(f"[LibrarySync] Saving {len(shows_map)} shows and {len(episodes_list)} episodes to SQLite...")
             # (one transaction, off the main loop, so pages and streams aren't held up)
+            # (with the season and episode numbers TVmaze gave for recordings the Tablo doesn't number)
+            episodes_list = await asyncio.to_thread(tvmaze.apply_found, episodes_list)
             await asyncio.to_thread(save_library, list(shows_map.values()), episodes_list)
 
             # Prune obsolete shows and episodes no longer returned by Tablo (not after a partial fetch).
@@ -348,6 +350,7 @@ class LibrarySyncService:
             await cleanup.run()
             await rerecord.run()
             await asyncio.to_thread(signal_health.check)
+            background.start(tvmaze.fill_missing())
 
             print("[LibrarySync] Library sync finished successfully!")
             return {

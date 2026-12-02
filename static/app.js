@@ -1394,7 +1394,7 @@ function showHero({ s, eps, g, where }) {
       <div class="hero-inner">
         <div class="hero-art">${artImg(cover, title)}</div>
         <div class="hero-body">
-          <div class="hero-kicker">${kicker}</div>
+          <div class="hero-kicker">${kicker}${scheduleSlot(title, (s && s.category) || (g && g.category), g && g.orig_air_date)}</div>
           <h1 class="hero-title">${esc(title)}</h1>
           <div class="hero-stats">${stats}</div>
           ${desc ? `<p class="hero-desc" data-action="toggle-desc" title="Click to expand">${esc(desc)}</p>` : ''}
@@ -1404,6 +1404,44 @@ function showHero({ s, eps, g, where }) {
         </div>
       </div>
     </div>`;
+}
+
+// Whether a series has ended, or when it comes back after the guide's two weeks (TVmaze, no key; off
+// in Settings). Asked once per title while the page is open, like the streaming line below.
+const scheduleAnswers = {};
+function scheduleSlot(title, category, premiered) {
+  if (!title || (category && category !== 'series')) return '';
+  const year = /^\d{4}/.test(premiered || '') ? Number(String(premiered).slice(0, 4)) : '';
+  const k = `${title}|${year}`;
+  if (!(k in scheduleAnswers)) {
+    scheduleAnswers[k] = null;
+    api(`/api/show_schedule?title=${encodeURIComponent(title)}${year ? `&year=${year}` : ''}`)
+      .then(r => {
+        scheduleAnswers[k] = r.schedule;
+        const slot = $('#scheduleSlot');
+        if (slot && slot.dataset.key === k) slot.innerHTML = scheduleTag(r.schedule);
+      })
+      .catch(() => { delete scheduleAnswers[k]; });
+  }
+  return `<span id="scheduleSlot" data-key="${esc(k)}" style="display:contents">${scheduleTag(scheduleAnswers[k])}</span>`;
+}
+
+// "Ended", "Returns Mar 3" (past the guide's two weeks) or "Return date not announced"
+function scheduleWords(a) {
+  if (!a) return '';
+  if (a.status === 'Ended') return `Ended${a.previous ? ` ${a.previous.date.slice(0, 4)}` : ''}`;
+  if (a.next) {
+    const day = new Date(`${a.next.date}T12:00:00`);
+    if ((day - Date.now()) / 86400000 <= 14) return '';
+    const opts = { month: 'short', day: 'numeric', ...(day.getFullYear() !== new Date().getFullYear() ? { year: 'numeric' } : {}) };
+    return `Returns ${day.toLocaleDateString(undefined, opts)}`;
+  }
+  return a.status === 'To Be Determined' ? 'Return date not announced' : '';
+}
+
+function scheduleTag(a) {
+  const words = scheduleWords(a);
+  return words ? `<span class="tag" title="From TVmaze.com">${esc(words)}</span>` : '';
 }
 
 // Where the show or movie is streaming (TMDB, with the user's own key; nothing without one). Asked once
@@ -4096,7 +4134,8 @@ PAGES.settings = async (r, token) => {
         <button class="btn btn-sm" data-action="refresh-library">${icon('refresh', 15)}Sync recordings</button>
         <button class="btn btn-sm" data-action="sync-guide">${icon('guide', 15)}Refresh guide</button>`)}`);
 
-  const streamingCard = setCard('Where to stream', '', `
+  const streamingCard = setCard('Show information', 'From the web, to fill in what your Tablo doesn’t say.', `
+      ${setSwitch('Episode numbers and return dates', 'From TVmaze, free: recordings your Tablo doesn’t number get their season, episode and title (so exports match in Plex), and a show’s page says when it has ended or when it returns. Show titles and air dates are sent to TVmaze.', 'tvmaze', settings.tvmaze !== false)}
       ${setRow(`Show where shows are streaming ${settings.tmdb_key_set ? '<span class="set-pill ok">On</span>' : '<span class="set-pill">Off</span>'}`, 'A show’s or movie’s page says which services carry it in the US, such as Peacock or Tubi: handy for an episode that didn’t record. With your own free key from TMDB (themoviedb.org → Settings → API). Titles are sent to TMDB; the key stays on this PC. Without a key this is left out.',
         !info.this_computer ? '<span class="dim">From the computer running it</span>'
         : `<button class="btn btn-sm" data-action="tmdb-key">${settings.tmdb_key_set ? 'Change key' : 'Add TMDB key'}</button>
@@ -4235,6 +4274,7 @@ PAGES.settings = async (r, token) => {
         <dt>Updates</dt><dd>${updateStatusHtml()}</dd>
         <dt>Playback engine</dt><dd>${info.ffmpeg_found ? 'FFmpeg ready' : '<span style="color:var(--warn)">FFmpeg not found: in-browser playback and MP4 export won’t work. VLC still works.</span>'}</dd>
         <dt>App data</dt><dd>${esc(info.data_dir || '')}</dd>
+        ${settings.tvmaze !== false ? '<dt>Show schedules</dt><dd>From <a href="https://www.tvmaze.com" target="_blank" rel="noopener">TVmaze.com</a> (CC BY-SA).</dd>' : ''}
         ${settings.tmdb_key_set ? '<dt>Streaming data</dt><dd>From TMDB and JustWatch. This product uses the TMDB API but is not endorsed or certified by TMDB.</dd>' : ''}
       </dl>`);
   const diagnostics = setCard('Diagnostics', 'For a forum post or a GitHub issue when something isn’t working.', `
@@ -7199,6 +7239,13 @@ const CHANGES = {
       await api('/api/settings', { method: 'POST', body: JSON.stringify({ away_picture: el.value }) });
       toast('Saved. It applies to the next thing you play away from home.');
     } catch (err) { toast(err.message, 'error'); }
+  },
+  'tvmaze': async el => {
+    try {
+      await api('/api/settings', { method: 'POST', body: JSON.stringify({ tvmaze: el.checked }) });
+      Object.keys(scheduleAnswers).forEach(k => delete scheduleAnswers[k]);
+      toast(el.checked ? 'Episode numbers and return dates will come from TVmaze' : 'TVmaze won’t be asked any more');
+    } catch (err) { el.checked = !el.checked; toast(err.message, 'error'); }
   },
   'rerecord-failed': async el => {
     try {

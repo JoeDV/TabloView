@@ -384,7 +384,7 @@ function renderShow(id) {
   const deletable = all.filter(e => e.status === 'Watched' && !e.protected).length;
   setScreen(`<div class="show-head" ${art(show.backdrop_url || show.cover_url)}>
       <h1>${esc(d.show_title || show.title || '')}</h1>
-      <div class="dim">${all.length === 1 ? '1 recording' : `${all.length} recordings`}${unwatched ? ` · ${unwatched} not watched` : ''}</div>
+      <div class="dim">${all.length === 1 ? '1 recording' : `${all.length} recordings`}${unwatched ? ` · ${unwatched} not watched` : ''}${scheduleNote(d.show_title || show.title, show.category)}</div>
       ${show.description ? `<p class="desc">${esc(show.description)}</p>` : ''}
       ${streamingLine(d.show_title || show.title, show.category)}
       ${deletable ? `<div class="actions" style="margin-top:1vw"><button class="btn f" data-act="delete-watched" data-show="${esc(id)}" data-count="${deletable}" data-key="delete-watched">Delete watched (${deletable})</button></div>` : ''}
@@ -398,6 +398,37 @@ function renderShow(id) {
           <div class="meta">${esc([e.air_date ? fmt.day(e.air_date) : '', e.duration ? fmt.mins(e.actual_duration || e.duration) : '', timeLeft(e), e.channel_name].filter(Boolean).join(' · '))}</div></div>
       </button>`;
     }).join('')}</div>` : '<div class="empty">No recordings left.</div>'}`, '#/library');
+}
+
+// "Ended", "Returns Mar 3" or "Return date not announced", as on the PC (TVmaze). Asked once per title.
+const scheduleAnswers = {};
+function scheduleNote(title, category) {
+  if (!title || (category && category !== 'series')) return '';
+  if (!(title in scheduleAnswers)) {
+    scheduleAnswers[title] = null;
+    api(`/api/show_schedule?title=${encodeURIComponent(title)}`)
+      .then(r => {
+        scheduleAnswers[title] = r.schedule;
+        const note = $('#schedule');
+        if (note && note.getAttribute('data-for') === title) note.textContent = scheduleWords(r.schedule) ? ` · ${scheduleWords(r.schedule)}` : '';
+      })
+      .catch(() => { delete scheduleAnswers[title]; });
+  }
+  const words = scheduleWords(scheduleAnswers[title]);
+  return `<span id="schedule" data-for="${esc(title)}">${words ? ` · ${esc(words)}` : ''}</span>`;
+}
+
+function scheduleWords(a) {
+  if (!a) return '';
+  if (a.status === 'Ended') return `Ended${a.previous ? ` ${a.previous.date.slice(0, 4)}` : ''}`;
+  if (a.next) {
+    const day = new Date(`${a.next.date}T12:00:00`);
+    if ((day - Date.now()) / 86400000 <= 14) return '';
+    const opts = { month: 'short', day: 'numeric' };
+    if (day.getFullYear() !== new Date().getFullYear()) opts.year = 'numeric';
+    return `Returns ${day.toLocaleDateString(undefined, opts)}`;
+  }
+  return a.status === 'To Be Determined' ? 'Return date not announced' : '';
 }
 
 // Where the show is streaming, as on the PC (TMDB, only when the PC has the user's own key). Asked once

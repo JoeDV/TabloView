@@ -73,6 +73,7 @@ DEFAULTS: Dict[str, Any] = {
     "long_logo_breaks_redone": False,  # the one-time look for over-long logo breaks (commercials.redo_long_logo_breaks)
     "auto_export_shows": [],  # show ids whose new recordings are exported to MP4 automatically (app/autoexport.py)
     "skip_commercials": False,  # skip breaks automatically in the player (otherwise a Skip button)
+    "tvmaze": True,  # show schedules and episode numbers from TVmaze (app/tvmaze.py; no key)
     "tmdb_key": None,  # the user's own TMDB key: where shows are streaming, on their pages (app/tmdb.py; never shown or logged)
     "claude_api_key": None,  # the user's Anthropic key: Claude finds the breaks (app/claude_ads.py; never shown or logged)
     "claude_key_added": None,  # when it was saved (UTC, ISO): recordings done before then are redone once

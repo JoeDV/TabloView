@@ -226,6 +226,25 @@ def init_db():
             )
         """)
 
+        # TVmaze (app/tvmaze.py): the show each title is, and the numbers found for recordings the Tablo
+        # left without them (season NULL: TVmaze had no episode that day)
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS tvmaze_shows (
+                title_key TEXT PRIMARY KEY,
+                show_json TEXT,
+                looked_at TEXT
+            )
+        """)
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS tvmaze_episodes (
+                episode_id TEXT PRIMARY KEY,
+                season INTEGER,
+                number INTEGER,
+                name TEXT,
+                looked_at TEXT
+            )
+        """)
+
         # Columns added after the first release (CREATE TABLE IF NOT EXISTS won't add them)
         ga_cols = {r[1] for r in cursor.execute("PRAGMA table_info(guide_airings)").fetchall()}
         if "schedule_state" not in ga_cols:

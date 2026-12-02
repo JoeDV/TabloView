@@ -52,6 +52,7 @@ class SettingsUpdate(BaseModel):
     export_captions: Optional[bool] = None
     tuner_enabled: Optional[bool] = None
     rerecord_failed: Optional[bool] = None
+    tvmaze: Optional[bool] = None
     skip_commercials: Optional[bool] = None
     skip_dropouts: Optional[bool] = None
     find_dropouts: Optional[bool] = None
@@ -513,6 +514,13 @@ async def set_tmdb_key(body: TmdbKeyRequest, request: Request):
         raise HTTPException(status_code=400, detail=problem)
     save_settings({"tmdb_key": key})
     return {"tmdb_key_set": True}
+
+
+@router.get("/show_schedule")
+async def show_schedule(title: str = Query(..., max_length=200), year: Optional[int] = None):
+    """From TVmaze: whether a show has ended, and its next and last episodes; null when turned off or not found."""
+    from .. import tvmaze
+    return {"schedule": await tvmaze.show_status(title, year)}
 
 
 @router.get("/streaming")
