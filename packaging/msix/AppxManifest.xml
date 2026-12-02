@@ -6,7 +6,8 @@
   xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
   xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
   xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
-  IgnorableNamespaces="uap rescap desktop">
+  xmlns:desktop2="http://schemas.microsoft.com/appx/manifest/desktop/windows10/2"
+  IgnorableNamespaces="uap rescap desktop desktop2">
 
   <Identity Name="JoeDelVecchio.TabloViewforTabloTV"
             Publisher="{{PUBLISHER}}"
@@ -51,4 +52,18 @@
     <Capability Name="privateNetworkClientServer" />
     <rescap:Capability Name="runFullTrust" />
   </Capabilities>
+
+  <!-- Windows Firewall: other devices at home may reach TabloView (Network access, the tuner for Plex,
+       DLNA) on Private networks. Declared by the package, the rule follows each Store update; without
+       it Windows asked again after every update (its folder changes) and left the old rules behind (a
+       forum user, 1.4.7). Public networks still ask, and TabloView only listens beyond this PC when one
+       of those is turned on. -->
+  <Extensions>
+    <desktop2:Extension Category="windows.firewallRules">
+      <desktop2:FirewallRules Executable="TabloView.exe">
+        <desktop2:Rule Direction="in" IPProtocol="TCP" Profile="domainAndPrivate" />
+        <desktop2:Rule Direction="in" IPProtocol="UDP" Profile="domainAndPrivate" />
+      </desktop2:FirewallRules>
+    </desktop2:Extension>
+  </Extensions>
 </Package>
