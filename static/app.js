@@ -9,6 +9,7 @@
 // Icons (Lucide-style strokes)
 // ---------------------------------------------------------------------------
 const ICONS = {
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   home: '<path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M9 22V12h6v10"/>',
   help: '<circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/>',
   library: '<rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/>',
@@ -1474,8 +1475,111 @@ function streamingHtml(a) {
 }
 
 // The series recording button, and a link to the other page about the show
+// Start and end times set in the Tablo app (seconds added to the airing's: start 60 = a minute late).
+// TabloView only shows them: how the Tablo app changes them isn't known.
+function offsetsText(o) {
+  if (!o || !(o.start || o.end)) return '';
+  const amount = sec => {
+    const a = Math.abs(sec);
+    return a % 60 ? `${a} s` : `${a / 60} min`;
+  };
+  return [o.start ? `starts ${amount(o.start)} ${o.start > 0 ? 'late' : 'early'}` : '',
+          o.end ? `ends ${amount(o.end)} ${o.end > 0 ? 'late' : 'early'}` : '']
+    .filter(Boolean).join(' · ').replace(/^./, c => c.toUpperCase());
+}
+
+// "7:31 PM", "7:59 PM" -> "7:31–7:59 PM"
+const sameHalf = (a, b) => {
+  const m = /\s?([AP]M)$/i.exec(a);
+  return m && b.endsWith(m[1]) ? `${a.slice(0, m.index)}–${b}` : `${a}–${b}`;
+};
+
+// An airing set to record with its own times: when the Tablo really records it
+function recTimes(ep, end) {
+  const o = ep.offsets;
+  if (!ep.air_datetime || !end || !o || !(o.start || o.end)) return '';
+  const at = (iso, sec) => fmt.time(new Date(new Date(iso).getTime() + sec * 1000).toISOString());
+  return `Records ${esc(sameHalf(at(ep.air_datetime, o.start), at(end, o.end)))}`;
+}
+
+// The times line under an airing set to record: click to change them
+function recTimesButton(ep, end) {
+  if (!ep.is_scheduled || !/^\/guide\/series\/episodes\/\d+$/.test(ep.path || '')) return '';
+  const o = ep.offsets || {};
+  return `<button class="link-btn rec-times" data-action="rec-times" data-path="${esc(ep.path)}" data-start="${o.start || 0}" data-end="${o.end || 0}" data-source="${esc(o.source || 'none')}" title="Change when your Tablo starts and stops recording this episode">${recTimes(ep, end) || 'Change times'}</button>`;
+}
+
+const OFFSET_CHOICES = [-900, -600, -300, -180, -120, -60, 0, 60, 120, 180, 300, 600, 900, 1800, 3600];
+const offsetLabel = sec => {
+  if (!sec) return 'On time';
+  const a = Math.abs(sec);
+  const amt = a >= 3600 && a % 3600 === 0 ? `${a / 3600} hour` : `${a / 60} min`;
+  return `${amt} ${sec > 0 ? 'late' : 'early'}`;
+};
+
+// Start and end times for a series (all its recordings) or one airing set to record, on the Tablo
+async function editRecTimes(el) {
+  const path = el.dataset.path;
+  const airing = /\/episodes\//.test(path);
+  const g = state.series || {};
+  const cur = airing ? { start: +el.dataset.start || 0, end: +el.dataset.end || 0, source: el.dataset.source }
+    : { ...(g.record_offsets || { start: 0, end: 0 }), source: 'show' };
+  const seriesTimes = offsetsText(g.record_offsets);
+  const opts = v => [...new Set([...OFFSET_CHOICES, v])].sort((a, b) => a - b)
+    .map(x => `<option value="${x}" ${x === v ? 'selected' : ''}>${offsetLabel(x)}</option>`).join('');
+  let pick = {};
+  const ok = await openModal(`
+    <div class="dialog-body">
+      <div class="dialog-title">${airing ? 'Recording times for this episode' : `Recording times for ${esc(g.title || 'this series')}`}</div>
+      <div class="dialog-text">${airing
+        ? `Only this episode. ${seriesTimes ? `The series records: ${esc(seriesTimes.toLowerCase())}.` : 'The rest of the series records on time.'}`
+        : 'Every recording of this series. An episode given its own times keeps them.'}
+        Starting early or ending late uses the tuner longer, which can clash with another recording.</div>
+      <div class="times-fields">
+        <label class="rule-field"><span>Start</span><select class="select select-sm" data-f="start">${opts(cur.start)}</select></label>
+        <label class="rule-field"><span>End</span><select class="select select-sm" data-f="end">${opts(cur.end)}</select></label>
+      </div>
+    </div>
+    <div class="dialog-foot">
+      ${airing && cur.source === 'airing' ? '<button class="btn btn-ghost" data-follow style="margin-right:auto">Same as the series</button>' : ''}
+      <button class="btn" data-action="modal-cancel">Cancel</button>
+      <button class="btn btn-primary" data-action="modal-ok" data-autofocus>Save</button>
+    </div>`, {
+    onReady: m => {
+      m.querySelectorAll('select').forEach(sel => sel.addEventListener('change', () => { pick[sel.dataset.f] = +sel.value; }));
+      const f = m.querySelector('[data-follow]');
+      if (f) f.addEventListener('click', () => { pick = { follow: true }; closeModal(true); });
+    },
+  });
+  if (!ok) return;
+  const body = pick.follow ? { path, follow: true }
+    : { path, start: 'start' in pick ? pick.start : cur.start, end: 'end' in pick ? pick.end : cur.end };
+  if (!body.follow && body.start === cur.start && body.end === cur.end) return;
+  try {
+    const res = await api('/api/guide/offsets', { method: 'POST', body: JSON.stringify(body) });
+    const o = res.offsets;
+    if (!airing) {
+      g.record_offsets = o.start || o.end ? { start: o.start, end: o.end } : null;
+      state.guideCache.set(path, g);
+      renderSeriesPage({ keepAirings: true });
+      const lost = (res.scheduled_before ?? 0) - (res.scheduled_after ?? res.scheduled_before ?? 0);
+      if (lost > 0) toast(`Your Tablo planned the series again: ${plural(lost, 'episode')} set to record ${lost === 1 ? 'is' : 'are'} no longer. Check the airings below.`, 'error');
+    } else if (!res.is_scheduled) {
+      toast('Your Tablo no longer plans to record this episode', 'error');
+    }
+    toast(airing ? `This episode: ${(offsetsText(o) || 'on time').toLowerCase()}` : `${g.title}: ${(offsetsText(o) || 'on time').toLowerCase()}`, 'success');
+    loadSeriesAirings(g.path);
+    state.scheduled.items = null;
+  } catch (err) {
+    toast(`Couldn't change the times: ${err.message}`, 'error');
+  }
+}
+
 function seriesLinks(g, s, where) {
-  const rec = recButton(g).replace('rec-btn', 'rec-btn btn-lg');
+  const timed = where === 'series' && g.category === 'series' && /^\/guide\/series\/\d+$/.test(g.path || '') && g.schedule_rule && g.schedule_rule !== 'none';
+  const rec = recButton(g).replace('rec-btn', 'rec-btn btn-lg') + (timed
+    ? `<button class="btn btn-lg btn-ghost" data-action="rec-times" data-path="${esc(g.path)}" title="When your Tablo starts and stops recording this series">${icon('clock', 16)}${esc(offsetsText(g.record_offsets) || 'On time')}</button>`
+    : '');
   if (where === 'library') return `${rec}<button class="btn btn-lg btn-ghost" data-action="open-series" data-path="${esc(g.path)}">Upcoming airings ${icon('next', 16)}</button>`;
   return `${rec}${s ? `<button class="btn btn-lg btn-ghost" data-action="open-show" data-id="${esc(s.id)}">${icon('library', 16)}${plural(s.episode_count || 0, 'recording')} in library</button>` : ''}`;
 }
@@ -2437,8 +2541,8 @@ async function openStreamShow(showId) {
 PAGES.series = async (r, token) => {
   const path = r.arg;
   let g = state.guideCache.get(path);
-  if (!g) {
-    paint(`<div class="page">${skeletonGrid(1)}</div>`);
+  if (!g || !('record_offsets' in g)) {
+    if (!g) paint(`<div class="page">${skeletonGrid(1)}</div>`);
     g = await api(`/api/guide/series?path=${encodeURIComponent(path)}`);
     if (stale(token)) return;
     cacheGuide([g]);
@@ -2511,7 +2615,7 @@ function airingRow(ep) {
   const title = episodeTitle(ep);
   return `
     <div class="list-row airing-row">
-      <div class="airing-when"><b>${esc(fmt.dayLabel(ep.air_datetime))}</b><span>${esc(fmt.time(ep.air_datetime))}–${esc(fmt.time(end))}</span></div>
+      <div class="airing-when"><b>${esc(fmt.dayLabel(ep.air_datetime))}</b><span>${esc(fmt.time(ep.air_datetime))}–${esc(fmt.time(end))}</span>${recTimesButton(ep, end)}</div>
       <div class="channel-chip">
         ${ch.logo_url ? `<img src="${esc(ch.logo_url)}" alt="" loading="lazy">` : ''}
         <div class="ch-text"><div class="ch-name">${esc(ch.network || ch.call_sign || 'Channel')}</div><div class="ch-sub">${esc([num, ch.call_sign].filter(Boolean).join(' '))}</div></div>
@@ -2543,7 +2647,11 @@ async function setRule(path, rule) {
     const label = rule === 'new' ? 'recording new episodes' : rule === 'all' ? 'recording all episodes' : 'no longer recording';
     toast(`${g.title}: ${label}`, rule === 'none' ? 'info' : 'success');
     loadScheduled(true).catch(() => {});
-    if (parseRoute().name === 'series' && state.series && state.series.path === path) loadSeriesAirings(path);
+    if (parseRoute().name === 'series' && state.series && state.series.path === path) {
+      state.series.schedule_rule = rule;
+      renderSeriesPage({ keepAirings: true });
+      loadSeriesAirings(path);
+    }
     if (parseRoute().name === 'scheduled') renderScheduledList();
   } catch (err) {
     toast(`Couldn't change recording: ${err.message}`, 'error');
@@ -3950,7 +4058,7 @@ PAGES.help = async (r, token) => {
       <div class="list"><div class="loading-line"><span class="spinner"></span>Loading…</div></div></div>`);
     let html;
     try {
-      const res = await fetch('/static/help.html?v=44');
+      const res = await fetch('/static/help.html?v=45');
       if (!res.ok) throw new Error(res.status);
       html = await res.text();
     } catch (err) { if (!stale(token)) view().querySelector('.list').outerHTML = errorState(err); return; }
@@ -6698,6 +6806,7 @@ const ACTIONS = {
     if (await confirmDialog({ title: `Stop recording ${g.title || 'this series'}?`, text: 'Existing recordings are kept. Future episodes won’t be recorded.', confirm: 'Stop recording', danger: true })) setRule(el.dataset.path, 'none');
   },
   'toggle-airing': el => toggleAiring(el),
+  'rec-times': el => editRecTimes(el),
   'cancel-recording': async el => {
     const ok = await confirmDialog({
       title: `Skip this recording of ${el.dataset.title}?`,

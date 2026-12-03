@@ -1386,7 +1386,21 @@ def get_guide_show_by_path(path: str) -> Optional[Dict[str, Any]]:
             d["genres"] = json.loads(d["genres"]) if d.get("genres") else []
         except Exception:
             d["genres"] = []
+        d["record_offsets"] = record_offsets(d.get("raw_json"))
         return d
+
+
+def record_offsets(raw: Optional[str]) -> Optional[Dict[str, int]]:
+    """The series' own start and end times, set in the Tablo app: {start, end} in seconds added to the
+    airing's (start 60 = starts a minute late, end -60 = ends a minute early: a Judge Judy airing set
+    so, 2026-12-03). None when the series has none (source "none")."""
+    try:
+        o = (json.loads(raw or "{}").get("schedule") or {}).get("offsets") or {}
+    except (ValueError, AttributeError):
+        return None
+    if o.get("source", "none") == "none" or not (o.get("start") or o.get("end")):
+        return None
+    return {"start": int(o.get("start") or 0), "end": int(o.get("end") or 0)}
 
 
 def update_guide_show_schedule(path: str, rule: str):
@@ -1397,6 +1411,22 @@ def update_guide_show_schedule(path: str, rule: str):
             SET schedule_rule = ?, updated_at = ?
             WHERE path = ?
         """, (rule, now, path))
+        conn.commit()
+
+
+def update_guide_show_raw_schedule(path: str, schedule: Dict[str, Any]) -> None:
+    """The series' schedule as the Tablo now has it (after its times were changed here), in the cached copy."""
+    with get_connection() as conn:
+        row = conn.execute("SELECT raw_json FROM guide_shows WHERE path = ?", (path,)).fetchone()
+        if not row:
+            return
+        try:
+            raw = json.loads(row[0] or "{}")
+        except ValueError:
+            raw = {}
+        raw["schedule"] = schedule
+        conn.execute("UPDATE guide_shows SET raw_json = ?, updated_at = ? WHERE path = ?",
+                     (json.dumps(raw), datetime.now(timezone.utc).isoformat(), path))
         conn.commit()
 
 

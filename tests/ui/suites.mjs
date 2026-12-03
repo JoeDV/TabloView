@@ -112,6 +112,24 @@ export const SUITES = {
     t.check('Recording filter lists every series with a rule', (await b.ev(`document.querySelectorAll('#guideGrid .media-card').length`)) === sched.shows.length, `${sched.shows.length} series`);
   },
 
+  // Recording times (start early / end late) on a series' page: the series button and an episode's
+  // Change times open the dialog, and Save sends seconds to /api/guide/offsets (intercepted)
+  async rectimes(b, t) {
+    const sched = await api('/api/guide/shows?rule=scheduled&limit=500');
+    const g = (sched.shows || []).filter(x => /^\/guide\/series\/\d+$/.test(x.path)).sort((a, b) => (b.scheduled_count || 0) - (a.scheduled_count || 0))[0];
+    if (!g) return t.skip('Recording times', 'no series is set to record');
+    await b.open('#/series/' + encodeURIComponent(g.path));
+    t.check('Series times button', await b.waitFor(`document.querySelector('.hero-actions [data-action=rec-times]')`, 20000));
+    const ep = await b.waitFor(`document.querySelector('.airing-when [data-action=rec-times]')`, 20000);
+    if (!ep) return t.skip('Episode times', `${g.title} has no upcoming episode set to record`);
+    await b.ev(`document.querySelector('.airing-when [data-action=rec-times]').click()`); await sleep(400);
+    t.check('Dialog has Start and End', await b.ev(`!!document.querySelector('.dialog select[data-f=start]') && !!document.querySelector('.dialog select[data-f=end]')`));
+    await b.ev(`(() => { const s = document.querySelector('.dialog select[data-f=end]'); s.value = '300'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    await b.ev(`document.querySelector('.dialog [data-action=modal-ok]').click()`); await sleep(600);
+    const w = await b.ev(`JSON.stringify(window.__writes.find(w => w[1].startsWith('/api/guide/offsets')) || null)`);
+    t.check('Save sends the episode and 5 min late (intercepted)', !!w && /episodes/.test(w) && /\\"end\\":300/.test(w), w);
+  },
+
   async live(b, t) {
     await b.open('#/live');
     if (!await b.waitFor(`document.querySelector('.epg-cell')`, 40000)) return t.check('Live TV grid loads', false);

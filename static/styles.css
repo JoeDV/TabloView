@@ -454,6 +454,8 @@ img { display: block; }
 .airing-row { grid-template-columns: 150px 150px minmax(0, 1fr) auto auto; min-height: 66px; }
 .airing-when b { display: block; font-weight: 600; }
 .airing-when span { font-size: 12.5px; color: var(--text-3); }
+.airing-when .rec-times { display: block; padding: 0; white-space: nowrap; }
+.times-fields { display: flex; gap: 18px; flex-wrap: wrap; margin-top: 14px; }
 .channel-chip { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .channel-chip img { width: 38px; height: 24px; object-fit: contain; flex-shrink: 0; }
 .channel-chip .ch-text { min-width: 0; }

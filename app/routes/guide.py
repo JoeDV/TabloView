@@ -18,6 +18,7 @@ from ..database import (
     update_airing_schedule_states,
     get_upcoming_recordings,
     get_series_airings,
+    update_guide_show_raw_schedule,
 )
 from ..schedule_check import find_conflicts, find_alternatives
 from ..tablo_client import tablo_manager
@@ -31,6 +32,13 @@ router = APIRouter(prefix="/api/guide", tags=["guide"])
 class SeriesScheduleRequest(BaseModel):
     path: str
     rule: str  # "new", "all", "none"
+
+
+class OffsetsRequest(BaseModel):
+    path: str  # a series (/guide/series/N) or one of its airings (/guide/series/episodes/N)
+    start: int = 0  # seconds added to the airing's start: 60 = a minute late, -60 = a minute early
+    end: int = 0
+    follow: bool = False  # an airing: back to the series' times
 
 
 class EpisodeScheduleRequest(BaseModel):
@@ -326,6 +334,63 @@ async def set_series_schedule(payload: SeriesScheduleRequest):
         raise HTTPException(status_code=500, detail=f"Failed to update schedule: {e}")
 
 
+_OFFSET_SERIES = re.compile(r"^/guide/series/\d+$")
+_OFFSET_AIRING = re.compile(r"^/guide/series/episodes/\d+$")
+OFFSET_MAX = 3600
+
+
+@router.post("/offsets")
+async def set_offsets(req: OffsetsRequest):
+    """A series' or one airing's start and end times, as the Tablo app sets them: {"schedule":
+    {"offsets": {start, end, source}}} with source "show" for a series, "airing" for one airing, and
+    0, 0, "none" for an airing back to its series' times. Worked out on a Judge Judy series and airing,
+    2026-12-03, each change checked in the Tablo app; a change can also schedule an airing again (one
+    the series' rule had skipped), so what the Tablo answers is returned, not what was asked."""
+    if not tablo_manager.is_authenticated:
+        raise HTTPException(status_code=400, detail="Tablo device is not connected")
+    path = _guide_path(req.path)
+    series = bool(_OFFSET_SERIES.match(path))
+    if not series and not _OFFSET_AIRING.match(path):
+        raise HTTPException(status_code=400, detail="Times can be set for a series or one of its episodes")
+    for v in (req.start, req.end):
+        if abs(v) > OFFSET_MAX or v % 60:
+            raise HTTPException(status_code=400, detail="Times move in whole minutes, up to an hour")
+    if req.follow and not series:
+        offsets = {"start": 0, "end": 0, "source": "none"}
+    else:
+        offsets = {"start": req.start, "end": req.end, "source": "show" if series else "airing"}
+    # A series' new times make the Tablo plan its airings again, and it can drop one set to record by
+    # hand (a Judge Judy rerun under "New episodes", 2026-12-03): counted before and after
+    before = await _scheduled_count(path) if series else None
+    resp = await tablo_manager.request_local("PATCH", path, json.dumps({"schedule": {"offsets": offsets}}))
+    if resp.status_code not in (200, 204):
+        raise HTTPException(status_code=502, detail=f"Tablo error {resp.status_code}: {resp.text[:120]}")
+    if series:
+        await asyncio.sleep(2)
+    got = await tablo_manager.request_local("GET", path)
+    schedule = (got.json() if got.status_code == 200 else {}).get("schedule") or {}
+    o = schedule.get("offsets") or {}
+    if series:
+        update_guide_show_raw_schedule(path, schedule)
+        background.start(refresh_series_airing_states(path))
+    else:
+        update_airing_schedule_states({path: schedule.get("state") or "none"},
+                                      {path: schedule.get("skip_reason") or ""})
+    return {"path": path, "offsets": {"start": int(o.get("start") or 0), "end": int(o.get("end") or 0),
+                                      "source": o.get("source") or "none"},
+            "state": schedule.get("state"), "is_scheduled": schedule.get("state") in ("scheduled", "set"),
+            "scheduled_before": before,
+            "scheduled_after": ((got.json() if got.status_code == 200 else {}).get("show_counts") or {}).get("scheduled_count") if series else None}
+
+
+async def _scheduled_count(path: str) -> Optional[int]:
+    try:
+        r = await tablo_manager.request_local("GET", path)
+        return (r.json().get("show_counts") or {}).get("scheduled_count") if r.status_code == 200 else None
+    except Exception:
+        return None
+
+
 @router.get("/series/episodes")
 async def get_series_upcoming_episodes(series_path: str = Query(...)):
     """Fetch upcoming broadcast airings/episodes for a series directly from Tablo DVR."""
@@ -378,6 +443,10 @@ async def get_series_upcoming_episodes(series_path: str = Query(...)):
                 "is_scheduled": sched.get("state") in ("scheduled", "set"),
                 "schedule_state": sched.get("state", "none"),
                 "schedule_qualifier": sched.get("qualifier", "none"),
+                # Start and end times set in the Tablo app, seconds added to the airing's (TabloView can't set them)
+                "offsets": {"start": int((sched.get("offsets") or {}).get("start") or 0),
+                            "end": int((sched.get("offsets") or {}).get("end") or 0),
+                            "source": (sched.get("offsets") or {}).get("source") or "none"},
             }
 
         # Upcoming episodes in batches of 50 (one request each is a burst the Tablo refuses)
