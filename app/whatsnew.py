@@ -13,6 +13,13 @@ from .settings import load_settings, save_settings
 
 # Newest first. Keep in step with packaging/release-notes.txt and the Store listing's "What's new".
 NOTES: Dict[str, List[str]] = {
+    "1.4.8": [
+        "Recording times: start a recording early or end it late, as in the Tablo app. On a series' page in the Guide, the clock button sets them for every recording; Change times under an episode, game or movie set to record sets them for that one. On the TV, select a recording in Coming up.",
+        "Extra time after live games (Settings → General, off at first): an episode, game or movie set to record right after a live game on the same channel ends 30 minutes or an hour later, in case the game runs over.",
+        "On the TV, you can see the Guide while watching live TV: press OK, then Guide (or your remote's Guide key). The channel keeps playing in a box at the top, and OK on what's on now switches to it.",
+        "Finding commercials in CBS shows without Claude no longer skips long stretches of the show the network's logo stays on through (Survivor's challenges and Tribal Council). Recordings done before are found again by themselves.",
+        "The Microsoft Store copy now comes with its own firewall rule, so Windows should stop asking about the firewall after every Store update.",
+    ],
     "1.4.7": [
         "Recordings your Tablo leaves without a season and episode number, or titles only \"Episode 8\", get them from TVmaze, matched by the day they aired: Jeopardy! shows its contestants and show number, and exports are named so Plex, Jellyfin and Kodi find them. Your Tablo's own numbers are never changed. Turn it off in Settings → General.",
         "A show's page says when it has ended, or when it returns if that's past the guide's two weeks (\"Returns Jan 21\").",
