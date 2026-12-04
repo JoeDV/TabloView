@@ -410,6 +410,9 @@ async def get_series_upcoming_episodes(series_path: str = Query(...)):
         if not isinstance(ep_paths, list):
             return {"series_path": series_path, "count": 0, "episodes": []}
 
+        from ..sports_overrun import extended
+        extended_by_games = extended()
+
         def episode_row(p: str, d: Dict[str, Any]) -> Dict[str, Any]:
             ad = d.get("airing_details", {})
             ep = d.get("episode") or {}
@@ -443,6 +446,7 @@ async def get_series_upcoming_episodes(series_path: str = Query(...)):
                 "is_scheduled": sched.get("state") in ("scheduled", "set"),
                 "schedule_state": sched.get("state", "none"),
                 "schedule_qualifier": sched.get("qualifier", "none"),
+                "after_game": (extended_by_games.get(p) or {}).get("game"),
                 # Start and end times set in the Tablo app, seconds added to the airing's (TabloView can't set them)
                 "offsets": {"start": int((sched.get("offsets") or {}).get("start") or 0),
                             "end": int((sched.get("offsets") or {}).get("end") or 0),

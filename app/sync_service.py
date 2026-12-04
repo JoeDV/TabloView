@@ -15,7 +15,7 @@ import httpx
 
 from .tablo_client import tablo_manager
 from .notifications import check_all
-from . import background, cleanup, rerecord, returning, signal_health, tvmaze
+from . import background, cleanup, rerecord, returning, signal_health, sports_overrun, tvmaze
 from .database import (
     save_guide_shows,
     save_library,
@@ -384,6 +384,7 @@ class LibrarySyncService:
             self.guide_progress = None
         await check_all(recordings=False)
         await rerecord.run()
+        await sports_overrun.run()
         await asyncio.to_thread(returning.check)
         return result
 

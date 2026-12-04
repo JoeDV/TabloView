@@ -1499,14 +1499,14 @@ function recTimes(ep, end) {
   const o = ep.offsets;
   if (!ep.air_datetime || !end || !o || !(o.start || o.end)) return '';
   const at = (iso, sec) => fmt.time(new Date(new Date(iso).getTime() + sec * 1000).toISOString());
-  return `Records ${esc(sameHalf(at(ep.air_datetime, o.start), at(end, o.end)))}`;
+  return `Records ${esc(sameHalf(at(ep.air_datetime, o.start), at(end, o.end)))}${ep.after_game ? ' · after the game' : ''}`;
 }
 
 // The times line under an airing set to record: click to change them
 function recTimesButton(ep, end) {
   if (!ep.is_scheduled || !/^\/guide\/series\/episodes\/\d+$/.test(ep.path || '')) return '';
   const o = ep.offsets || {};
-  return `<button class="link-btn rec-times" data-action="rec-times" data-path="${esc(ep.path)}" data-start="${o.start || 0}" data-end="${o.end || 0}" data-source="${esc(o.source || 'none')}" title="Change when your Tablo starts and stops recording this episode">${recTimes(ep, end) || 'Change times'}</button>`;
+  return `<button class="link-btn rec-times" data-action="rec-times" data-path="${esc(ep.path)}" data-start="${o.start || 0}" data-end="${o.end || 0}" data-source="${esc(o.source || 'none')}" title="${ep.after_game ? `Ends later in case ${esc(ep.after_game)} runs over (Settings → General). ` : ''}Change when your Tablo starts and stops recording this episode">${recTimes(ep, end) || 'Change times'}</button>`;
 }
 
 const OFFSET_CHOICES = [-900, -600, -300, -180, -120, -60, 0, 60, 120, 180, 300, 600, 900, 1800, 3600];
@@ -4058,7 +4058,7 @@ PAGES.help = async (r, token) => {
       <div class="list"><div class="loading-line"><span class="spinner"></span>Loading…</div></div></div>`);
     let html;
     try {
-      const res = await fetch('/static/help.html?v=45');
+      const res = await fetch('/static/help.html?v=46');
       if (!res.ok) throw new Error(res.status);
       html = await res.text();
     } catch (err) { if (!stale(token)) view().querySelector('.list').outerHTML = errorState(err); return; }
@@ -4237,6 +4237,8 @@ PAGES.settings = async (r, token) => {
   const library = setCard('Library', `Last synced ${st.last_sync ? `${esc(fmt.ago(st.last_sync))} <span class="dim">(${esc(new Date(st.last_sync).toLocaleString())})</span>` : 'never'} · ${plural(st.total_shows || 0, 'show')}, ${plural(st.total_episodes || 0, 'recording')}`, `
       ${setRow('Check for new recordings', 'The guide also refreshes every 6 hours while this is on. Changes you make in TabloView show up right away either way.',
         setSelect('auto-sync', [[0, 'Off'], [5, 'Every 5 minutes'], [15, 'Every 15 minutes'], [30, 'Every 30 minutes'], [60, 'Every hour']], Number(settings.auto_sync_minutes ?? 15)))}
+      ${setRow('Extra time after live games', 'When a live game comes before an episode set to record on the same channel, the episode ends later on your Tablo, in case the game runs over. Episodes with their own recording times are left as they are, and none is extended if no tuner would be free for it.',
+        setSelect('sports-extra', [[0, 'Off'], [30, '30 minutes'], [60, '1 hour']], Number(settings.sports_extra_minutes || 0)))}
       ${setSwitch('Record failed recordings again', 'When a recording fails or comes out short, a rerun of the same episode in the next two weeks is set to record, if one doesn’t clash.', 'rerecord-failed', settings.rerecord_failed !== false)}
       ${setRow('Sync now', 'Read your recordings and the guide from the Tablo again.', `
         <button class="btn btn-sm" data-action="refresh-library">${icon('refresh', 15)}Sync recordings</button>
@@ -7281,6 +7283,14 @@ const CHANGES = {
       toast(`Couldn't change network access: ${err.message}`, 'error');
       el.checked = !enable;
       el.disabled = false;
+    }
+  },
+  'sports-extra': async el => {
+    try {
+      const res = await api('/api/settings', { method: 'POST', body: JSON.stringify({ sports_extra_minutes: Number(el.value) }) });
+      toast(res.sports_extra_minutes ? `Episodes after a live game will end ${res.sports_extra_minutes === 60 ? 'an hour' : `${res.sports_extra_minutes} minutes`} later` : 'No extra time after games');
+    } catch (err) {
+      toast(`Couldn't save: ${err.message}`, 'error');
     }
   },
   'auto-sync': async el => {

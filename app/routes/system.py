@@ -52,6 +52,7 @@ class SettingsUpdate(BaseModel):
     export_captions: Optional[bool] = None
     tuner_enabled: Optional[bool] = None
     rerecord_failed: Optional[bool] = None
+    sports_extra_minutes: Optional[Literal[0, 30, 60]] = None
     tvmaze: Optional[bool] = None
     skip_commercials: Optional[bool] = None
     skip_dropouts: Optional[bool] = None
@@ -552,6 +553,9 @@ async def update_settings(update: SettingsUpdate, request: Request):
         extra_channels.stop_using()  # (it stays under Saved playlists, with its favorites)
     needs_restart = "allow_lan" in changes and changes["allow_lan"] != load_settings().get("allow_lan")
     saved = save_settings(changes)
+    if "sports_extra_minutes" in changes:
+        from .. import sports_overrun
+        background.start(sports_overrun.run())  # extend (or put back) now, not at the next guide sync
     if "tuner_enabled" in changes:
         from .. import tuner
         await (tuner.start() if changes["tuner_enabled"] else tuner.stop())
