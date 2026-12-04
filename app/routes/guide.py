@@ -36,7 +36,7 @@ class SeriesScheduleRequest(BaseModel):
 
 
 class OffsetsRequest(BaseModel):
-    path: str  # a series (/guide/series/N) or one of its airings (/guide/series/episodes/N)
+    path: str  # a series (/guide/series/N), or one airing: an episode, a game or a movie
     start: int = 0  # seconds added to the airing's start: 60 = a minute late, -60 = a minute early
     end: int = 0
     follow: bool = False  # an airing: back to the series' times
@@ -349,7 +349,8 @@ async def set_series_schedule(payload: SeriesScheduleRequest):
 
 
 _OFFSET_SERIES = re.compile(r"^/guide/series/\d+$")
-_OFFSET_AIRING = re.compile(r"^/guide/series/episodes/\d+$")
+# Episodes, games and movie airings (each tried on the Tablo, 2026-12-03/04); whole series only, not whole sports
+_OFFSET_AIRING = re.compile(r"^/guide/(series/episodes|sports/events|movies/airings)/\d+$")
 OFFSET_MAX = 3600
 
 
@@ -361,7 +362,7 @@ async def get_offsets(path: str = Query(...)):
         raise HTTPException(status_code=400, detail="Tablo device is not connected")
     path = _guide_path(path)
     if not (_OFFSET_SERIES.match(path) or _OFFSET_AIRING.match(path)):
-        raise HTTPException(status_code=400, detail="Times can be set for a series or one of its episodes")
+        raise HTTPException(status_code=400, detail="Times can be set for a series, an episode, a game or a movie")
     r = await tablo_manager.request_local("GET", path)
     if r.status_code != 200:
         raise HTTPException(status_code=502, detail=f"Tablo error {r.status_code}")
@@ -369,7 +370,7 @@ async def get_offsets(path: str = Query(...)):
     sched = d.get("schedule") or {}
     o = sched.get("offsets") or {}
     from ..sports_overrun import extended
-    series = d.get("series_path") if _OFFSET_AIRING.match(path) else None
+    series = d.get("series_path") if _OFFSET_AIRING.match(path) and _OFFSET_SERIES.match(d.get("series_path") or "") else None
     return {"path": path, "state": sched.get("state"),
             "offsets": {"start": int(o.get("start") or 0), "end": int(o.get("end") or 0), "source": o.get("source") or "none"},
             "series_path": series,
@@ -389,7 +390,7 @@ async def set_offsets(req: OffsetsRequest):
     path = _guide_path(req.path)
     series = bool(_OFFSET_SERIES.match(path))
     if not series and not _OFFSET_AIRING.match(path):
-        raise HTTPException(status_code=400, detail="Times can be set for a series or one of its episodes")
+        raise HTTPException(status_code=400, detail="Times can be set for a series, an episode, a game or a movie")
     for v in (req.start, req.end):
         if abs(v) > OFFSET_MAX or v % 60:
             raise HTTPException(status_code=400, detail="Times move in whole minutes, up to an hour")

@@ -1044,7 +1044,7 @@ async function upcomingAction(i) {
       await choose(title, 'This is recording now.', [{ label: 'OK', value: 1 }]);
       return;
     } else {
-      const timed = !a.streaming && !a.wont_record && /^\/guide\/series\/episodes\/\d+$/.test(a.path || '');
+      const timed = !a.streaming && !a.wont_record && /^\/guide\/(series\/episodes|sports\/events|movies\/airings)\/\d+$/.test(a.path || '');
       const pick = await choose(timed ? title : `Skip this recording of ${a.show_title}?`,
         a.streaming ? "Your Tablo won't record this airing." : timed ? 'Skipping leaves the series scheduled.' : 'Only this airing is skipped. The series stays scheduled.',
         [{ label: 'Keep it', value: 'keep' }, ...(timed ? [{ label: 'Recording times', value: 'times' }] : []),
@@ -1078,28 +1078,29 @@ async function recTimes(a, title) {
     const start = new Date(a.air_datetime).getTime();
     const recorded = `Records ${fmt.time(start + cur.offsets.start * 1000)} to ${fmt.time(start + ((a.duration || 0) + cur.offsets.end) * 1000)}`
       + (cur.after_game ? `, later in case ${cur.after_game} runs over.` : '.');
+    const kind = /\/sports\//.test(a.path) ? 'game' : /\/movies\//.test(a.path) ? 'movie' : 'episode';
     const which = await choose(`Recording times: ${title}`,
-      `${recorded} ${own && !cur.after_game ? 'This episode has its own times.' : `The series records ${timesText(cur.series_offsets)}.`}`,
-      [{ label: 'This episode', value: 'one' }, ...(series ? [{ label: 'Whole series', value: 'series' }] : []),
-       ...(own ? [{ label: 'Same as the series', value: 'follow' }] : []), { label: 'Cancel', value: null }]);
+      `${recorded} ${own && !cur.after_game ? `This ${kind} has its own times.` : series ? `The series records ${timesText(cur.series_offsets)}.` : ''}`,
+      [{ label: `This ${kind}`, value: 'one' }, ...(series ? [{ label: 'Whole series', value: 'series' }] : []),
+       ...(own ? [{ label: series ? 'Same as the series' : 'Back to on time', value: 'follow' }] : []), { label: 'Cancel', value: null }]);
     if (!which) return;
     let body;
     if (which === 'follow') body = { path: a.path, follow: true };
     else {
       const base = which === 'series' ? (cur.series_offsets || { start: 0, end: 0 }) : cur.offsets;
       const opts = (list, v) => [...new Set([...list, v])].sort((x, y) => x - y).map(x => ({ label: offsetLabel(x) + (x === v ? ' (now)' : ''), value: x, primary: x === v }));
-      const s = await choose(which === 'series' ? `Start: every ${a.show_title}` : 'Start: this episode', 'When your Tablo starts recording.', [...opts(START_CHOICES, base.start), { label: 'Cancel', value: null }]);
+      const s = await choose(which === 'series' ? `Start: every ${a.show_title}` : `Start: this ${kind}`, 'When your Tablo starts recording.', [...opts(START_CHOICES, base.start), { label: 'Cancel', value: null }]);
       if (s === null || s === undefined) return;
-      const e = await choose(which === 'series' ? `End: every ${a.show_title}` : 'End: this episode', 'Ending late catches a show pushed back by a game or a news story.', [...opts(END_CHOICES, base.end), { label: 'Cancel', value: null }]);
+      const e = await choose(which === 'series' ? `End: every ${a.show_title}` : `End: this ${kind}`, 'Ending late catches a show pushed back by a game or a news story.', [...opts(END_CHOICES, base.end), { label: 'Cancel', value: null }]);
       if (e === null || e === undefined) return;
       body = { path: which === 'series' ? series : a.path, start: s, end: e };
     }
     const res = await api('/api/guide/offsets', { method: 'POST', body: JSON.stringify(body) });
     const lost = which === 'series' ? (res.scheduled_before ?? 0) - (res.scheduled_after ?? res.scheduled_before ?? 0) : 0;
     const gone = which !== 'series' && !res.is_scheduled;
-    await choose('Recording times saved', `${which === 'series' ? `Every ${a.show_title}` : 'This episode'}: ${timesText(res.offsets)}.`
+    await choose('Recording times saved', `${which === 'series' ? `Every ${a.show_title}` : `This ${kind}`}: ${timesText(res.offsets)}.`
       + (lost > 0 ? ` Your Tablo planned the series again, and ${lost === 1 ? 'an episode' : `${lost} episodes`} set to record ${lost === 1 ? 'is' : 'are'} no longer.` : '')
-      + (gone ? ' Your Tablo no longer plans to record this episode.' : ''), [{ label: 'OK', value: 1 }]);
+      + (gone ? ` Your Tablo no longer plans to record this ${kind}.` : ''), [{ label: 'OK', value: 1 }]);
   } catch (err) {
     await choose("Couldn't change the times", err.message, [{ label: 'OK', value: 1 }]);
   }

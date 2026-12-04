@@ -26,7 +26,7 @@ CHOICES = (0, 30, 60)  # minutes
 WINDOW_HOURS = 3  # a game ending up to this long before an episode can still make it late
 AHEAD_HOURS = 48  # episodes starting within this long are looked at (the guide can still move games)
 NOT_BEFORE_MINUTES = 10  # nor ones starting sooner than this (or already recording)
-_AIRING = re.compile(r"^/guide/series/episodes/\d+$")
+_AIRING = re.compile(r"^/guide/(series/episodes|sports/events|movies/airings)/\d+$")
 _lock = asyncio.Lock()
 
 

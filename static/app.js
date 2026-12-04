@@ -1504,7 +1504,7 @@ function recTimes(ep, end) {
 
 // The times line under an airing set to record: click to change them
 function recTimesButton(ep, end) {
-  if (!ep.is_scheduled || !/^\/guide\/series\/episodes\/\d+$/.test(ep.path || '')) return '';
+  if (!ep.is_scheduled || !/^\/guide\/(series\/episodes|sports\/events|movies\/airings)\/\d+$/.test(ep.path || '')) return '';
   const o = ep.offsets || {};
   return `<button class="link-btn rec-times" data-action="rec-times" data-path="${esc(ep.path)}" data-start="${o.start || 0}" data-end="${o.end || 0}" data-source="${esc(o.source || 'none')}" title="${ep.after_game ? `Ends later in case ${esc(ep.after_game)} runs over (Settings → General). ` : ''}Change when your Tablo starts and stops recording this episode">${recTimes(ep, end) || 'Change times'}</button>`;
 }
@@ -1520,7 +1520,8 @@ const offsetLabel = sec => {
 // Start and end times for a series (all its recordings) or one airing set to record, on the Tablo
 async function editRecTimes(el) {
   const path = el.dataset.path;
-  const airing = /\/episodes\//.test(path);
+  const airing = !/^\/guide\/series\/\d+$/.test(path);
+  const kind = /\/sports\//.test(path) ? 'game' : /\/movies\//.test(path) ? 'movie' : 'episode';
   const g = state.series || {};
   const cur = airing ? { start: +el.dataset.start || 0, end: +el.dataset.end || 0, source: el.dataset.source }
     : { ...(g.record_offsets || { start: 0, end: 0 }), source: 'show' };
@@ -1530,9 +1531,9 @@ async function editRecTimes(el) {
   let pick = {};
   const ok = await openModal(`
     <div class="dialog-body">
-      <div class="dialog-title">${airing ? 'Recording times for this episode' : `Recording times for ${esc(g.title || 'this series')}`}</div>
+      <div class="dialog-title">${airing ? `Recording times for this ${kind}` : `Recording times for ${esc(g.title || 'this series')}`}</div>
       <div class="dialog-text">${airing
-        ? `Only this episode. ${seriesTimes ? `The series records: ${esc(seriesTimes.toLowerCase())}.` : 'The rest of the series records on time.'}`
+        ? `Only this ${kind}. ${kind !== 'episode' ? '' : seriesTimes ? `The series records: ${esc(seriesTimes.toLowerCase())}.` : 'The rest of the series records on time.'}`
         : 'Every recording of this series. An episode given its own times keeps them.'}
         Starting early or ending late uses the tuner longer, which can clash with another recording.</div>
       <div class="times-fields">
@@ -1541,7 +1542,7 @@ async function editRecTimes(el) {
       </div>
     </div>
     <div class="dialog-foot">
-      ${airing && cur.source === 'airing' ? '<button class="btn btn-ghost" data-follow style="margin-right:auto">Same as the series</button>' : ''}
+      ${airing && cur.source === 'airing' ? `<button class="btn btn-ghost" data-follow style="margin-right:auto">${kind === 'episode' ? 'Same as the series' : 'Back to on time'}</button>` : ''}
       <button class="btn" data-action="modal-cancel">Cancel</button>
       <button class="btn btn-primary" data-action="modal-ok" data-autofocus>Save</button>
     </div>`, {
@@ -1567,7 +1568,7 @@ async function editRecTimes(el) {
     } else if (!res.is_scheduled) {
       toast('Your Tablo no longer plans to record this episode', 'error');
     }
-    toast(airing ? `This episode: ${(offsetsText(o) || 'on time').toLowerCase()}` : `${g.title}: ${(offsetsText(o) || 'on time').toLowerCase()}`, 'success');
+    toast(airing ? `This ${kind}: ${(offsetsText(o) || 'on time').toLowerCase()}` : `${g.title}: ${(offsetsText(o) || 'on time').toLowerCase()}`, 'success');
     loadSeriesAirings(g.path);
     state.scheduled.items = null;
   } catch (err) {
@@ -4058,7 +4059,7 @@ PAGES.help = async (r, token) => {
       <div class="list"><div class="loading-line"><span class="spinner"></span>Loading…</div></div></div>`);
     let html;
     try {
-      const res = await fetch('/static/help.html?v=47');
+      const res = await fetch('/static/help.html?v=48');
       if (!res.ok) throw new Error(res.status);
       html = await res.text();
     } catch (err) { if (!stale(token)) view().querySelector('.list').outerHTML = errorState(err); return; }
