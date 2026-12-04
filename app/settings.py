@@ -64,6 +64,7 @@ DEFAULTS: Dict[str, Any] = {
     "plex_fix_match": True,  # match an export Plex put under the wrong show to the right one
     "plex_copy_watched": True,  # carry a recording's watched status or resume point over to Plex
     "plex_archive_shows": [],  # shows whose recordings are deleted from the Tablo once Plex has the export
+    "sports_extra_minutes": 0,  # extra time after live games for episodes set to record (app/sports_overrun.py; 0 = off)
     "rerecord_failed": True,  # schedule a rerun of a recording that failed or came out short (app/rerecord.py)
     "commercial_shows": [],  # show ids whose recordings get commercial breaks found (app/commercials.py)
     "commercial_episodes": [],  # single recordings asked for from the episode menu
@@ -71,6 +72,7 @@ DEFAULTS: Dict[str, Any] = {
     # so those requests were dropped without a word)
     "commercial_redo": [],
     "long_logo_breaks_redone": False,  # the one-time look for over-long logo breaks (commercials.redo_long_logo_breaks)
+    "eye_shows_redone": False,  # the one-time redo of colour+eye results (commercials.redo_eye_shows)
     "auto_export_shows": [],  # show ids whose new recordings are exported to MP4 automatically (app/autoexport.py)
     "skip_commercials": False,  # skip breaks automatically in the player (otherwise a Skip button)
     "tvmaze": True,  # show schedules and episode numbers from TVmaze (app/tvmaze.py; no key)

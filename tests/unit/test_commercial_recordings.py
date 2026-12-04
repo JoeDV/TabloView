@@ -50,6 +50,10 @@ FLOORS = {  # name: (share of ads skipped, most show skipped, show_end)
     # (one 26 s later, one 10 s sooner: it had run into the show). The last break still starts 37 s
     # into the final scene, with no rating near it
     "svu": (0.97, 40, 3578),
+    # CBS (2026-12-02): colour took a 6-minute challenge on a green field, a camp scene and Tribal
+    # Council for ads (9 minutes of show skipped, 30:01-43:17 one "break") while the eye stayed on
+    # through all of them: a minute of the eye is now the show. Edges checked on 1 s pictures
+    "survivor_challenge": (0.90, 40, 5231),
 }
 
 # Claude's answers from the preview sheets (app/claude_ads.py, prompt as shipped), 2026-10-30, one run

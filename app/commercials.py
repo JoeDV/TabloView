@@ -100,6 +100,12 @@ EYE_MIN_PIXELS = 20
 EYE_ON = 0.3
 EYE_EDGE = 3
 EYE_GONE_EARLY = 20  # a break starts at the first black frame this long after the eye goes
+# The eye on this long without a break (gaps of EYE_SHOW_GAP allowed) is the show, whatever colour says:
+# Survivor 2026-12-02's challenge on a green field (6 min), a camp scene and Tribal Council were
+# taken for ads by colour, 9 minutes of show in all, with the eye on throughout. Inside real breaks
+# CBS's own promos keep it on 22 s at most (Survivor, Amazing Race, Price Is Right, 2026-10-30)
+EYE_SHOW_SECONDS = 60
+EYE_SHOW_GAP = 3
 EYE_SAMPLE = 5  # which pixels are the logo: judged from every 5th second (the same answer, a fifth of the work)
 # The TV rating (TV-14 V...) in the top-left third of the same 480x270 copy: networks show it when the
 # show starts and as it comes back from breaks (ABC's 9-1-1 and NBC's SVU, 2026-10-30: after every
@@ -404,7 +410,51 @@ def _find_breaks(hists: List[List[float]], blacks: List[float], corners: Optiona
     if how is not None:
         how["by"] = "colour+eye"
     by_eye = _logo_breaks(eye, EYE_ON, edges, sorted(blacks), nearest_start=True)
+    breaks = _not_over_eye(breaks, eye, edges, len(hists)) if breaks else breaks
     return _join((breaks or []) + by_eye) if breaks is not None or by_eye else breaks
+
+
+def _eye_runs(eye: List[float], a: float, b: float) -> List[Tuple[int, int]]:
+    """[start, end) of each stretch in [a, b) with the eye on (gaps up to EYE_SHOW_GAP s bridged)."""
+    out: List[Tuple[int, int]] = []
+    cur: Optional[List[int]] = None
+    miss = 0
+    for i in range(max(0, int(a)), min(int(b), len(eye))):
+        if eye[i] >= EYE_ON:
+            cur = [i, i + 1] if cur is None else [cur[0], i + 1]
+            miss = 0
+        elif cur is not None:
+            miss += 1
+            if miss > EYE_SHOW_GAP:
+                out.append((cur[0], cur[1]))
+                cur, miss = None, 0
+    if cur is not None:
+        out.append((cur[0], cur[1]))
+    return out
+
+
+def _not_over_eye(breaks: List[Dict[str, float]], eye: List[float], edges: List[float], n: int) -> List[Dict[str, float]]:
+    """Colour's breaks without the stretches the eye stays on for EYE_SHOW_SECONDS (the show): the
+    break before one ends at the last black-and-silent moment before it (else where the eye
+    came on), the one after starts at the first after it; what's left shorter than a break goes.
+    Not the recording's opening or closing break: the shows either side are often CBS's too, eye and all."""
+    out = []
+    for br in breaks:
+        start, end = br["start"], br["end"]
+        if start < 1 or end > n - 1:
+            out.append(br)
+            continue
+        for s, e in _eye_runs(eye, start, end):
+            if e - s < EYE_SHOW_SECONDS:
+                continue
+            before = [x for x in edges if start < x <= s]
+            if (max(before) if before else s) - start >= MIN_BREAK_SECONDS:
+                out.append({"start": start, "end": round(max(before) if before else float(s), 1)})
+            after = [x for x in edges if e <= x < end]
+            start = round(min(after) if after else float(e), 1)
+        if end - start >= MIN_BREAK_SECONDS:
+            out.append({"start": start, "end": end})
+    return out
 
 
 def _colour_breaks(hists: List[List[float]], blacks: List[float], edges: List[float],
@@ -622,6 +672,23 @@ def redo_long_logo_breaks() -> None:
         print(f"[Commercials] Finding the breaks again in {len(redo)} recording(s) with a break longer than {LOGO_GONE_MAX // 60} minutes")
         queue_redo(*redo)
     save_settings({"long_logo_breaks_redone": True})
+
+
+def redo_eye_shows() -> None:
+    """Once: unwatched recordings found by colour and the CBS eye (not by Claude) are found again,
+    from their saved measurements when kept: colour could take long stretches of show the eye
+    stayed on for ads (Survivor, 2026-12-02: 17 minutes), fixed by _not_over_eye."""
+    if load_settings().get("eye_shows_redone"):
+        return
+    with get_connection() as conn:
+        redo = [r["episode_id"] for r in conn.execute(
+            """SELECT c.episode_id FROM commercials c JOIN episodes e ON e.id = c.episode_id
+               WHERE c.status = 'done' AND c.found_by = 'colour+eye' AND NOT COALESCE(c.by_claude, 0)
+               AND e.status != 'Watched'""").fetchall()]
+    if redo:
+        print(f"[Commercials] Finding the breaks again in {len(redo)} recording(s) found by colour and the CBS eye")
+        queue_redo(*redo)
+    save_settings({"eye_shows_redone": True})
 
 
 def pending(shows: Optional[List[str]] = None) -> List[Dict[str, str]]:
@@ -1143,6 +1210,10 @@ async def worker_loop() -> None:
         await asyncio.to_thread(redo_long_logo_breaks)
     except Exception as e:
         print(f"[Commercials] Couldn't look for over-long breaks: {e}")
+    try:
+        await asyncio.to_thread(redo_eye_shows)
+    except Exception as e:
+        print(f"[Commercials] Couldn't look for breaks to find again: {e}")
     while True:
         await asyncio.sleep(WORKER_INTERVAL)
         try:
