@@ -19,6 +19,7 @@ from ..database import (
     get_upcoming_recordings,
     get_series_airings,
     update_guide_show_raw_schedule,
+    series_record_offsets,
 )
 from ..schedule_check import find_conflicts, find_alternatives
 from ..tablo_client import tablo_manager
@@ -117,6 +118,19 @@ async def upcoming_recordings():
         r["wont_record"] = r.get("schedule_state") == "conflicted"
         if r["wont_record"]:
             r["conflict"] = True
+    # Recording times where known without asking the Tablo for each: extra time after a game
+    # (TabloView's own) or the series' times; an episode's own times only show when it's opened
+    from ..sports_overrun import extended
+    ours = extended()
+    series_times = series_record_offsets([r.get("series_path") for r in recordings if not r.get("streaming")])
+    for r in recordings:
+        if r.get("streaming"):
+            continue
+        mine = ours.get(r["path"])
+        if mine:
+            r["offsets"], r["after_game"] = {"start": mine["start"], "end": mine["end"]}, mine.get("game")
+        elif r.get("series_path") in series_times:
+            r["offsets"] = series_times[r["series_path"]]
     return {"tuners": tuners, "count": len(recordings), "recordings": recordings, "conflicts": conflicts,
             "wont_record": sum(1 for r in recordings if r["wont_record"]),
             "missed_new": sum(1 for r in recordings if r["missed_new"])}
@@ -339,6 +353,30 @@ _OFFSET_AIRING = re.compile(r"^/guide/series/episodes/\d+$")
 OFFSET_MAX = 3600
 
 
+@router.get("/offsets")
+async def get_offsets(path: str = Query(...)):
+    """A series' or one airing's recording times as the Tablo has them now (an airing's also say
+    whether they're its own, and give its series' times)."""
+    if not tablo_manager.is_authenticated:
+        raise HTTPException(status_code=400, detail="Tablo device is not connected")
+    path = _guide_path(path)
+    if not (_OFFSET_SERIES.match(path) or _OFFSET_AIRING.match(path)):
+        raise HTTPException(status_code=400, detail="Times can be set for a series or one of its episodes")
+    r = await tablo_manager.request_local("GET", path)
+    if r.status_code != 200:
+        raise HTTPException(status_code=502, detail=f"Tablo error {r.status_code}")
+    d = r.json()
+    sched = d.get("schedule") or {}
+    o = sched.get("offsets") or {}
+    from ..sports_overrun import extended
+    series = d.get("series_path") if _OFFSET_AIRING.match(path) else None
+    return {"path": path, "state": sched.get("state"),
+            "offsets": {"start": int(o.get("start") or 0), "end": int(o.get("end") or 0), "source": o.get("source") or "none"},
+            "series_path": series,
+            "series_offsets": (get_guide_show_by_path(series) or {}).get("record_offsets") if series else None,
+            "after_game": (extended().get(path) or {}).get("game")}
+
+
 @router.post("/offsets")
 async def set_offsets(req: OffsetsRequest):
     """A series' or one airing's start and end times, as the Tablo app sets them: {"schedule":
@@ -376,6 +414,8 @@ async def set_offsets(req: OffsetsRequest):
     else:
         update_airing_schedule_states({path: schedule.get("state") or "none"},
                                       {path: schedule.get("skip_reason") or ""})
+        from ..sports_overrun import forget
+        forget(path)  # times chosen by hand: no longer TabloView's extra time after a game
     return {"path": path, "offsets": {"start": int(o.get("start") or 0), "end": int(o.get("end") or 0),
                                       "source": o.get("source") or "none"},
             "state": schedule.get("state"), "is_scheduled": schedule.get("state") in ("scheduled", "set"),

@@ -547,6 +547,30 @@ export const SUITES = {
 
   // TV view's Home: Guide alerts set on the PC show as a row when something is found, and OK on one
   // offers to record it (the record is faked, but checked with the server)
+  // TV view, Coming up: OK on an episode set to record -> Recording times -> This episode -> Start -> End
+  // sends seconds to /api/guide/offsets (intercepted); the list shows the real recording times
+  async tvrectimes(b, t) {
+    await b.send('Page.navigate', { url: `${BASE}/tv#/upcoming` });
+    const row = await b.waitFor(`[...document.querySelectorAll('[data-act="upcoming"]')].some(r => /episodes/.test(r.dataset.key) && !r.querySelector('.tag.live, .tag.warn'))`, 30000);
+    if (!row) return t.skip('TV recording times', 'nothing set to record that has not started');
+    const choose = async label => {
+      await b.waitFor(`[...document.querySelectorAll('#dialog [data-choice]')].some(x => x.textContent.startsWith(${JSON.stringify(label)}))`, 15000);
+      return b.ev(`[...document.querySelectorAll('#dialog [data-choice]')].find(x => x.textContent.startsWith(${JSON.stringify(label)})).click(), true`);
+    };
+    await b.ev(`[...document.querySelectorAll('[data-act="upcoming"]')].find(r => /episodes/.test(r.dataset.key) && !r.querySelector('.tag.live, .tag.warn')).click(), true`);
+    t.check('TV: OK offers Recording times', await b.waitFor(`[...document.querySelectorAll('#dialog [data-choice]')].some(x => x.textContent === 'Recording times')`, 15000));
+    await choose('Recording times');
+    t.check('TV: says when it records', await b.waitFor(`/Records .* to /.test(document.querySelector('#dialog .dialog-text')?.textContent || '')`, 15000),
+      await b.ev(`document.querySelector('#dialog .dialog-text')?.textContent`));
+    await choose('This episode');
+    await choose('On time');
+    await choose('5 min late');
+    await sleep(800);
+    const w = await b.ev(`JSON.stringify(window.__writes.find(w => w[1].startsWith('/api/guide/offsets')) || null)`);
+    t.check('TV: Save sends on time and 5 min late (intercepted)', !!w && /\\"start\\":0/.test(w) && /\\"end\\":300/.test(w), w);
+    await b.ev(`document.querySelector('#dialog [data-choice]')?.click(), true`);
+  },
+
   async tvalerts(b, t) {
     await b.send('Page.navigate', { url: `${BASE}/tv#/` });
     await b.waitFor(`typeof showHome === 'function' && !!document.querySelector('.shelf, .empty')`, 30000);

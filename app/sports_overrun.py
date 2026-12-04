@@ -110,6 +110,13 @@ def extended() -> Dict[str, Dict[str, Any]]:
         return {}
 
 
+def forget(path: str) -> None:
+    """Someone set this episode's times by hand: not TabloView's to put back any more."""
+    ours = extended()
+    if ours.pop(path, None) is not None:
+        set_sync_meta("sports_extended", json.dumps(ours))
+
+
 async def run() -> None:
     if not tablo_manager.is_authenticated:
         return

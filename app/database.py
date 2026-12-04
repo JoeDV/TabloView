@@ -1414,6 +1414,20 @@ def update_guide_show_schedule(path: str, rule: str):
         conn.commit()
 
 
+def series_record_offsets(paths: List[str]) -> Dict[str, Dict[str, int]]:
+    """{series path: its own start and end times (record_offsets)} for those of these series that have them."""
+    paths = sorted({p for p in paths if p})
+    out: Dict[str, Dict[str, int]] = {}
+    with get_connection() as conn:
+        for i in range(0, len(paths), 500):
+            chunk = paths[i:i + 500]
+            for r in conn.execute(f"SELECT path, raw_json FROM guide_shows WHERE path IN ({','.join('?' * len(chunk))})", chunk):
+                o = record_offsets(r["raw_json"])
+                if o:
+                    out[r["path"]] = o
+    return out
+
+
 def update_guide_show_raw_schedule(path: str, schedule: Dict[str, Any]) -> None:
     """The series' schedule as the Tablo now has it (after its times were changed here), in the cached copy."""
     with get_connection() as conn:
