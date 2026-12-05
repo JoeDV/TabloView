@@ -21,6 +21,12 @@ TabloView is a fast desktop interface for your Tablo DVR. Browse and play your r
 Sign in with your own Tablo account. Your password goes only to Tablo's sign-in service and is never saved. TabloView runs only on your PC unless you turn on network access for other devices at home.
 
 ## What's new in this version
+1.4.9:
+• Recordings set to end late now play to the end
+• Lists show a recording's full length with its own times
+• Smoother Guide while watching live TV on slower TV boxes
+• No more choppy picture after leaving the Guide on the TV
+
 1.4.8:
 • Recording times: start early or end late, per series or per recording
 • Extra time after live games, for what's recorded next

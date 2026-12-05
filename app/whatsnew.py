@@ -13,6 +13,11 @@ from .settings import load_settings, save_settings
 
 # Newest first. Keep in step with packaging/release-notes.txt and the Store listing's "What's new".
 NOTES: Dict[str, List[str]] = {
+    "1.4.9": [
+        "Recordings with their own times now show their full length in lists: a 2-hour game set to end 30 minutes late is 2 h 30 min.",
+        "On the TV, scrolling the Guide while watching live TV should be smoother on slower TV boxes, and if the picture struggled in its box, going back to full screen starts the channel again so it isn't choppy.",
+        "Fixed: a recording set to end late (or given extra time after a game) stopped at the guide's end time in the player, even though the Tablo recorded all of it. Playing a recording now gets its real length from the Tablo, and TVs and apps playing over DLNA get it too.",
+    ],
     "1.4.8": [
         "Recording times: start a recording early or end it late, as in the Tablo app. On a series' page in the Guide, the clock button sets them for every recording; Change times under an episode, game or movie set to record sets them for that one. On the TV, select a recording in Coming up.",
         "Extra time after live games (Settings → General, off at first): an episode, game or movie set to record right after a live game on the same channel ends 30 minutes or an hour later, in case the game runs over.",
