@@ -260,7 +260,7 @@ def _rec_title(e: Dict[str, Any]) -> str:
 def _rec_item(e: Dict[str, Any], show: Dict[str, Any], base: str) -> str:
     oid = f"re-{quote(e['id'], safe='')}"
     parent = f"rs-{quote(show['id'], safe='')}"
-    length = e.get("actual_duration") or e.get("duration") or 0
+    length = e.get("length") or e.get("actual_duration") or e.get("duration") or 0
     desc = f"<dc:description>{escape(e['description'])}</dc:description>" if e.get("description") else ""
     date = f"<dc:date>{escape(e['air_date'][:10])}</dc:date>" if e.get("air_date") else ""
     return (f'<item id="{oid}" parentID="{parent}" restricted="1">'
@@ -448,7 +448,8 @@ async def recording(episode_id: str, request: Request):
     ep = await asyncio.to_thread(get_episode_by_id, unquote(episode_id))
     if not ep:
         return Response(status_code=404)
-    length = float(ep.get("actual_duration") or ep.get("duration") or 0)
+    # (length: one still recording counts its own times, so a game set to end late isn't cut at the guide's end)
+    length = float(ep.get("length") or ep.get("actual_duration") or ep.get("duration") or 0)
     start = seek_start(request.headers.get("timeseekrange.dlna.org"))
     if length and start >= length:
         return Response(status_code=416)

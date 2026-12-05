@@ -781,9 +781,13 @@ async function guideAlertsDialog() {
   if (location.hash === '#/' || location.hash === '' || location.hash.startsWith('#/?')) route();  // Home shows the new matches
 }
 
+// How long a recording is, for lists: the guide's length, with its own times when it has them (a
+// 2-hour game set to end 30 minutes late is 2.5 hours)
+const recLength = ep => ep.planned_length || ep.duration || 0;
+
 function continueCard(ep) {
-  const pct = ep.duration ? Math.min(100, Math.round((ep.position / ep.duration) * 100)) : 0;
-  const left = fmt.dur((ep.duration || 0) - (ep.position || 0));
+  const pct = recLength(ep) ? Math.min(100, Math.round((ep.position / recLength(ep)) * 100)) : 0;
+  const left = fmt.dur(recLength(ep) - (ep.position || 0));
   const se = fmt.se(ep.season_number, ep.episode_number);
   return `
     <div class="media-card" data-action="play-ep" data-id="${esc(ep.id)}" data-mode="resume" title="Resume ${esc(ep.show_title)}">
@@ -1361,7 +1365,7 @@ function showHero({ s, eps, g, where }) {
   if (s) {
     const unwatched = eps.filter(e => e.status !== 'Watched');
     const watchedCount = eps.filter(e => e.status === 'Watched' && !e.protected).length;
-    const totalSec = eps.reduce((n, e) => n + (e.duration || 0), 0);
+    const totalSec = eps.reduce((n, e) => n + recLength(e), 0);
     // Prefer an episode in progress, then the oldest unwatched one
     const nextEp = unwatched.find(e => (e.position || 0) > 30) || unwatched[0] || eps[0];
     const nextLabel = nextEp && nextEp.status !== 'Watched' && (nextEp.position || 0) > 30 ? 'Resume' : (unwatched.length ? 'Play next' : 'Play');
@@ -2036,15 +2040,15 @@ function episodeStatusTag(ep) {
   }
   if (ep.status === 'Watched') return '<span class="dim">Watched</span>';
   if ((ep.position || 0) > 30) {
-    const left = fmt.dur((ep.duration || 0) - ep.position);
+    const left = fmt.dur(recLength(ep) - ep.position);
     return `<span class="tag tag-accent" title="Stopped at ${fmtClock(ep.position)}">${left ? `${left} left` : 'In progress'}</span>`;
   }
   return '<span class="tag tag-accent">Unwatched</span>';
 }
 
 function progressBar(ep) {
-  if (ep.status === 'Watched' || !((ep.position || 0) > 30) || !ep.duration) return '';
-  const pct = Math.min(100, Math.round((ep.position / ep.duration) * 100));
+  if (ep.status === 'Watched' || !((ep.position || 0) > 30) || !recLength(ep)) return '';
+  const pct = Math.min(100, Math.round((ep.position / recLength(ep)) * 100));
   return `<div class="ep-progress"><div style="width:${pct}%"></div></div>`;
 }
 
@@ -2067,7 +2071,7 @@ function episodeRow(ep) {
         ${progressBar(ep)}
       </div>
       <div class="ep-cell">${esc(fmt.day(ep.air_date))}</div>
-      <div class="ep-cell">${esc(fmt.dur(ep.duration))}</div>
+      <div class="ep-cell">${esc(fmt.dur(recLength(ep)))}</div>
       <div class="ep-col-status">${episodeStatus(ep)}</div>
       <button class="icon-btn" data-action="ep-menu" data-id="${esc(ep.id)}" title="More actions">${icon('more')}</button>
     </div>`;
@@ -6225,7 +6229,7 @@ PAGES.watchlist = async (r, token) => {
   if (stale(token)) return;
   state.watchList = episodes;
   $('#navWatchCount').textContent = episodes.length || '';
-  const total = episodes.reduce((n, e) => n + Math.max(0, (e.duration || 0) - (e.status !== 'Watched' ? e.position || 0 : 0)), 0);
+  const total = episodes.reduce((n, e) => n + Math.max(0, recLength(e) - (e.status !== 'Watched' ? e.position || 0 : 0)), 0);
   const row = (ep, i) => {
     const partway = ep.status !== 'Watched' && (ep.position || 0) > 30;
     const thumb = imgUrl(ep.snapshot_url || ep.show_art);
@@ -6237,7 +6241,7 @@ PAGES.watchlist = async (r, token) => {
           <div class="row-title">${ep.protected ? `<span class="ep-lock" title="Protected on your Tablo: never deleted by Watch and delete">${icon('lock', 13)}</span>` : ''}${esc(ep.show_title || '')}</div>
           <div class="row-sub">${esc([fmt.se(ep.season_number, ep.episode_number), episodeTitle(ep)].filter(Boolean).join(' · '))}</div>
         </div>
-        <div class="row-sub">${partway ? `${esc(fmt.dur(ep.duration - ep.position))} left` : esc(fmt.dur(ep.duration))}</div>
+        <div class="row-sub">${partway ? `${esc(fmt.dur(recLength(ep) - ep.position))} left` : esc(fmt.dur(recLength(ep)))}</div>
         <div class="watch-acts">
           <button class="icon-btn" data-action="watchlist-move" data-index="${i}" data-dir="-1" title="Move up" ${i === 0 ? 'disabled' : ''}>${icon('up', 16)}</button>
           <button class="icon-btn" data-action="watchlist-move" data-index="${i}" data-dir="1" title="Move down" ${i === episodes.length - 1 ? 'disabled' : ''}>${icon('down', 16)}</button>
@@ -6265,7 +6269,7 @@ function findEpisode(id) {
 }
 
 function chooseResume(ep) {
-  const left = fmt.dur((ep.duration || 0) - (ep.position || 0));
+  const left = fmt.dur(recLength(ep) - (ep.position || 0));
   return openModal(`
     <div class="dialog-body">
       <div class="dialog-title">${esc(episodeTitle(ep))}</div>

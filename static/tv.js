@@ -204,7 +204,9 @@ const progressBar = (pos, dur) => (pos > 30 && dur ? `<div class="progress"><div
 const art = url => (url ? `style="background-image:url('${esc(url)}')"` : '');
 
 const epLine = e => [fmt.se(e.season_number, e.episode_number), e.title && e.title !== e.show_title ? e.title : ''].filter(Boolean).join(' · ');
-const timeLeft = e => (e.position > 30 && e.status !== 'Watched' && e.duration ? `${fmt.mins((e.actual_duration || e.duration) - e.position)} left` : '');
+// How long a recording is: what was recorded, or while it's recording, the time it's set to record
+const recLength = e => e.length || e.actual_duration || e.duration;
+const timeLeft = e => (e.position > 30 && e.status !== 'Watched' && e.duration ? `${fmt.mins(recLength(e) - e.position)} left` : '');
 
 // How a recording turned out, as the PC's Library says it: recording now, failed, partial or short;
 // the commercial breaks found (or being found) and signal dropouts; protected
@@ -395,7 +397,7 @@ function renderShow(id) {
       return `<button class="row f" data-go="#/ep/${encodeURIComponent(e.id)}" data-key="ep-${esc(e.id)}">
         <div class="thumb" ${art(e.snapshot_url)}>${progressBar(watched ? 0 : e.position, e.duration)}</div>
         <div class="body"><div class="name">${watched ? '' : '<span class="dot"></span>'}${esc([fmt.se(e.season_number, e.episode_number), e.title].filter(Boolean).join(' · '))}${recTags(e)}</div>
-          <div class="meta">${esc([e.air_date ? fmt.day(e.air_date) : '', e.duration ? fmt.mins(e.actual_duration || e.duration) : '', timeLeft(e), e.channel_name].filter(Boolean).join(' · '))}</div></div>
+          <div class="meta">${esc([e.air_date ? fmt.day(e.air_date) : '', e.duration ? fmt.mins(recLength(e)) : '', timeLeft(e), e.channel_name].filter(Boolean).join(' · '))}</div></div>
       </button>`;
     }).join('')}</div>` : '<div class="empty">No recordings left.</div>'}`, '#/library');
 }
@@ -482,7 +484,7 @@ async function showEpisode(id) {
   if (location.hash !== `#/ep/${encodeURIComponent(id)}`) return;  // moved on meanwhile
   const watched = e.status === 'Watched';
   const resume = !watched && e.position > 30;
-  const facts = [e.air_date ? fmt.day(e.air_date) : '', e.channel_name, e.duration ? fmt.mins(e.actual_duration || e.duration) : '',
+  const facts = [e.air_date ? fmt.day(e.air_date) : '', e.channel_name, e.duration ? fmt.mins(recLength(e)) : '',
     watched ? 'Watched' : timeLeft(e), inList ? 'On your Watch list' : ''].filter(Boolean);
   const btn = (act, label, extra = '') => `<button class="btn f ${extra}" data-act="${act}" data-id="${esc(id)}" data-key="${act}">${label}</button>`;
   setScreen(`<div class="detail">
@@ -557,7 +559,7 @@ async function showWatchlist() {
         <div class="ch-num">${i + 1}</div>
         <div class="thumb" ${art(e.snapshot_url || e.cover_url)}>${progressBar(e.status === 'Watched' ? 0 : e.position, e.duration)}</div>
         <div class="body"><div class="name">${esc(e.show_title || '')}</div>
-          <div class="meta">${esc([fmt.se(e.season_number, e.episode_number), e.title !== e.show_title ? e.title : ''].filter(Boolean).join(' · '))}${e.duration ? ` · ${fmt.mins(e.actual_duration || e.duration)}` : ''}${left}${e.protected ? ' · Protected' : ''}</div></div>
+          <div class="meta">${esc([fmt.se(e.season_number, e.episode_number), e.title !== e.show_title ? e.title : ''].filter(Boolean).join(' · '))}${e.duration ? ` · ${fmt.mins(recLength(e))}` : ''}${left}${e.protected ? ' · Protected' : ''}</div></div>
       </button>`;
     }).join('')}</div>`, '#/watchlist');
 }

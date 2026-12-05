@@ -606,9 +606,9 @@ def recording_details(raw_json: Any) -> Dict[str, Any]:
     vd = raw.get("video_details") or {}
     state = vd.get("state")
     length = int(vd.get("duration") or 0) or None
+    o = planned_offsets(raw)
+    planned = int((raw.get("airing_details") or {}).get("duration") or 0)
     if state == "recording":
-        o = planned_offsets(raw)
-        planned = int((raw.get("airing_details") or {}).get("duration") or 0)
         length = planned - o["start"] + o["end"] + RECORDING_PAD if planned else None
     # recorded_offsets.end: seconds past the scheduled end (negative = stopped early)
     ended_early = -int((vd.get("recorded_offsets") or {}).get("end") or 0)
@@ -625,6 +625,9 @@ def recording_details(raw_json: Any) -> Dict[str, Any]:
         # recorded 30 minutes past the guide's end stopped at the guide's end in the player
         # (Scandy, 2026-12-05)
         "length": length,
+        # The guide's length with its own times (a 2-hour game ending 30 minutes late: 2.5 hours), for
+        # lists; None when it has none
+        "planned_length": planned - o["start"] + o["end"] if planned and (o["start"] or o["end"]) else None,
         "ended_early": ended_early if state == "finished" and ended_early > SHORT_RECORDING_SECONDS else 0,
         "incomplete": state == "failed" or (state == "finished" and ended_early > SHORT_RECORDING_SECONDS),
         "protected": bool((raw.get("user_info") or {}).get("protected")),

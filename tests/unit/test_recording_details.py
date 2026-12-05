@@ -60,6 +60,15 @@ class RecordingDetailsTests(unittest.TestCase):
         self.assertEqual(recording_details(game)["length"], 7200 + 75)
         self.assertEqual(planned_offsets(game), {"start": 0, "end": 0})
 
+    def test_planned_length_for_lists(self):
+        game = {"airing_details": {"duration": 7200},
+                "video_details": {"state": "finished", "duration": 9075,
+                                  "airing_offsets": {"start": 0, "end": 1800, "source": "airing"}}}
+        self.assertEqual(recording_details(game)["planned_length"], 9000)
+        self.assertEqual(recording_details(game)["length"], 9075)
+        game["video_details"]["airing_offsets"]["source"] = "none"
+        self.assertIsNone(recording_details(game)["planned_length"])
+
 
 if __name__ == "__main__":
     unittest.main()
