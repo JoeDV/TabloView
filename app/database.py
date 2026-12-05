@@ -560,7 +560,7 @@ def recordings_past_end(grace: int = 90) -> List[datetime]:
     now = datetime.now(timezone.utc)
     with get_connection() as conn:
         rows = conn.execute("""
-            SELECT air_date, duration FROM episodes
+            SELECT air_date, duration, raw_json FROM episodes
             WHERE json_extract(raw_json, '$.video_details.state') = 'recording'
         """).fetchall()
     ends = []
@@ -569,10 +569,32 @@ def recordings_past_end(grace: int = 90) -> List[datetime]:
             start = datetime.fromisoformat(str(r["air_date"]).replace("Z", "+00:00"))
         except ValueError:
             continue
-        end = start + timedelta(seconds=int(r["duration"] or 0) + grace)
+        # Recording times of its own (a later end for a game running long) move the end too
+        later = planned_offsets(r["raw_json"])["end"]
+        end = start + timedelta(seconds=int(r["duration"] or 0) + later + grace)
         if end <= now:
             ends.append(end)
     return ends
+
+
+def _raw(raw_json: Any) -> Dict[str, Any]:
+    try:
+        return (json.loads(raw_json or "{}") if isinstance(raw_json, str) else (raw_json or {})) or {}
+    except (TypeError, ValueError):
+        return {}
+
+
+def planned_offsets(raw_json: Any) -> Dict[str, int]:
+    """A recording's own times (video_details.airing_offsets: start 0, end 1800 = 30 minutes past the
+    guide's end), or 0, 0 when it follows the guide."""
+    o = (_raw(raw_json).get("video_details") or {}).get("airing_offsets") or {}
+    if o.get("source", "none") == "none":
+        return {"start": 0, "end": 0}
+    return {"start": int(o.get("start") or 0), "end": int(o.get("end") or 0)}
+
+
+# The Tablo starts a recording 15 s early and runs it about 60 s past its end
+RECORDING_PAD = 75
 
 
 def recording_details(raw_json: Any) -> Dict[str, Any]:
@@ -583,6 +605,11 @@ def recording_details(raw_json: Any) -> Dict[str, Any]:
         raw = {}
     vd = raw.get("video_details") or {}
     state = vd.get("state")
+    length = int(vd.get("duration") or 0) or None
+    if state == "recording":
+        o = planned_offsets(raw)
+        planned = int((raw.get("airing_details") or {}).get("duration") or 0)
+        length = planned - o["start"] + o["end"] + RECORDING_PAD if planned else None
     # recorded_offsets.end: seconds past the scheduled end (negative = stopped early)
     ended_early = -int((vd.get("recorded_offsets") or {}).get("end") or 0)
     snap = (raw.get("snapshot_image") or {}).get("image_id")
@@ -593,6 +620,11 @@ def recording_details(raw_json: Any) -> Dict[str, Any]:
         "recording_state": state,
         "recording_error": vd.get("error"),
         "actual_duration": vd.get("duration"),
+        # How long the player's timeline is: what was recorded, or, while it's still recording (the
+        # Tablo says 0 then), the time it's set to record, with its own times. Without them a game
+        # recorded 30 minutes past the guide's end stopped at the guide's end in the player
+        # (Scandy, 2026-12-05)
+        "length": length,
         "ended_early": ended_early if state == "finished" and ended_early > SHORT_RECORDING_SECONDS else 0,
         "incomplete": state == "failed" or (state == "finished" and ended_early > SHORT_RECORDING_SECONDS),
         "protected": bool((raw.get("user_info") or {}).get("protected")),
@@ -600,6 +632,13 @@ def recording_details(raw_json: Any) -> Dict[str, Any]:
         # Where the program itself starts: the Tablo begins recording a little early
         "program_start": max(0, int(vd.get("seek") or 0)),
     }
+
+
+def update_episode_raw(path: str, raw: Dict[str, Any]) -> None:
+    """The recording as the Tablo has it now (read when it's played), in the cached copy."""
+    with get_connection() as conn:
+        conn.execute("UPDATE episodes SET raw_json = ? WHERE path = ?", (json.dumps(raw), path))
+        conn.commit()
 
 
 def get_episodes_by_show(show_id: str) -> List[Dict[str, Any]]:

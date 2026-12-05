@@ -1478,7 +1478,7 @@ const player = {
     }
     const previous = this.open ? this.s.sessionId : null;  // the Watch list's recording before this one
     if (this.open) this.dropParked(this.s);
-    this.s = { kind: 'rec', id, ep, duration: ep.actual_duration || ep.duration || 0, shapeKey: ep.channel_identifier || ep.channel_name };
+    this.s = { kind: 'rec', id, ep, duration: ep.length || ep.actual_duration || ep.duration || 0, shapeKey: ep.channel_identifier || ep.channel_name };
     this.held = false;
     this.dismissed = new Set();  // breaks whose banner Back put away: not shown again in this recording
     if (previous) { this.teardown(); await this.stopById(previous); }
@@ -1662,6 +1662,7 @@ const player = {
       if (this.s !== s || s.gen !== gen) return this.stopById(res.session_id);  // closed, or overtaken
       s.sessionId = res.session_id;
       s.captionsInVideo = res.captions !== false;
+      if (res.length) s.duration = res.length;  // as the Tablo has it now (a game recorded past the guide's end)
       this.attach(res.stream_url);
       clearInterval(this.progressTimer);
       this.progressTimer = setInterval(() => this.saveProgress(), 30000);

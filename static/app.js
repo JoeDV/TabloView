@@ -5049,7 +5049,7 @@ const player = {
       dropouts: sameEpisode ? state.stream.dropouts : [], skippedDropouts: sameEpisode ? state.stream.skippedDropouts : new Set(),
       episodeId: id, channelId: null, offset: reuse ? reuse.offset : start,
       shapeKey: ep ? ep.channel_identifier || ep.channel_name || null : null, shapeName: ep ? ep.channel_name : '',
-      duration: ep ? ep.actual_duration || ep.duration || 0 : 0,
+      duration: ep ? ep.length || ep.actual_duration || ep.duration || 0 : 0,
       lastSaved: start, markedWatched: false,
       held: sameEpisode && typeof mode === 'number' ? !!state.stream.held : false,  // (a jump past what's converted)
       // The show itself ends here; the recording runs on a little past it
@@ -5090,6 +5090,8 @@ const player = {
       }
       state.stream.sessionId = res.session_id;
       state.stream.captionsInVideo = res.captions !== false;
+      // Its length as the Tablo has it now (a game recorded past the guide's end, Scandy 2026-12-05)
+      if (res.length) state.stream.duration = res.length;
       if (!sameEpisode || !(state.stream.previewTimes || []).length) this.loadPreviews(id);
       // A jump within the recording starts on its first converted piece, as the TV's player does: the
       // conversion runs well ahead from there, and waiting for the buffer setting's 8 s added about

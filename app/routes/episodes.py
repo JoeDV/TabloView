@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 from typing import List, Optional
 
 from ..database import (
+    recording_details, update_episode_raw,
     get_episode_by_id,
     get_show_by_id,
     delete_episode,
@@ -232,6 +233,16 @@ async def watch_episode(
     if not playlist_url:
         raise HTTPException(status_code=502, detail="No playlist_url received from Tablo")
 
+    # The recording as the Tablo has it now (its length: the library's copy can be from while it was
+    # still recording, which left the player stopping at the guide's end). Not on a jump within it
+    length = ep.get("length") or ep.get("actual_duration") or ep.get("duration") or 0
+    if not lender:
+        fresh = await _fresh_recording(airing_path)
+        if fresh:
+            update_episode_raw(airing_path, fresh)
+            ep = {**ep, **recording_details(fresh)}
+            length = ep.get("length") or length
+
     sess = transcode_manager.create_session(playlist_url)
     sess.tablo_token = watch_data.get("token")
     sess.airing_path = airing_path
@@ -262,8 +273,22 @@ async def watch_episode(
         # False: converted by an encoder that drops captions, so turning them on means asking again
         # with captions=true (which converts on the CPU)
         "captions": sess.captions,
-        "raw_playlist_url": playlist_url
+        "raw_playlist_url": playlist_url,
+        "length": length,
+        "recording_state": ep.get("recording_state"),
     }
+
+
+async def _fresh_recording(path: str) -> Optional[dict]:
+    try:
+        r = await asyncio.wait_for(tablo_manager.request_local("GET", path), 5)
+        d = r.json() if r.status_code == 200 else None
+    except Exception:
+        return None
+    if not isinstance(d, dict) or not d.get("video_details"):
+        return None
+    d["_path"] = path  # (as the library sync keeps it)
+    return d
 
 
 class StreamRequest(BaseModel):

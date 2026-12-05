@@ -1,6 +1,6 @@
 import unittest
 
-from app.database import recording_details
+from app.database import planned_offsets, recording_details
 
 
 def airing(state="finished", end=60, protected=False, snapshot=317522, seek=15, error=None):
@@ -44,6 +44,21 @@ class RecordingDetailsTests(unittest.TestCase):
         self.assertEqual(recording_details('{"video_details": {"seek": 15}}')["program_start"], 15)
         self.assertFalse(recording_details("not json")["incomplete"])
         self.assertFalse(recording_details(None)["protected"])
+
+
+    # Scandy, 2026-12-05: a 2-hour game set to end 30 minutes late stopped at 2 hours in the player
+    def test_length_is_what_was_recorded(self):
+        self.assertEqual(recording_details(airing())["length"], 1875)
+
+    def test_length_while_recording_counts_its_own_times(self):
+        game = {"airing_details": {"duration": 7200},
+                "video_details": {"state": "recording", "duration": 0,  # (the Tablo's figure while recording)
+                                  "airing_offsets": {"start": 0, "end": 1800, "source": "airing"}}}
+        self.assertEqual(recording_details(game)["length"], 7200 + 1800 + 75)
+        self.assertEqual(planned_offsets(game), {"start": 0, "end": 1800})
+        game["video_details"]["airing_offsets"] = {"start": 0, "end": 0, "source": "none"}
+        self.assertEqual(recording_details(game)["length"], 7200 + 75)
+        self.assertEqual(planned_offsets(game), {"start": 0, "end": 0})
 
 
 if __name__ == "__main__":
