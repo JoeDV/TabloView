@@ -826,6 +826,7 @@ const guideBox = {
       state.liveTab = c.kind; state.tvGroup = null; state.tvGroups = null; state.tvGroupsShown = false;
     }
     guideFromNow();
+    this.frames = frameCounts(player.video());
     player.mini = true;
     document.body.classList.add('mini-guide');
     $('#player').classList.add('mini');
@@ -843,7 +844,14 @@ const guideBox = {
     document.body.classList.remove('mini-guide');
     $('#player').classList.remove('mini');
     if (document.activeElement) document.activeElement.blur();
-    if (player.open) player.wake();
+    if (!player.open) return;
+    // A TV that couldn't keep up with the picture in the box (Killah_G's onn box, 2026-12-04: the Guide
+    // scrolled slowly, and the channel stayed choppy full screen until it was opened again): the
+    // stream started afresh, at live, from the same session (no tuner asked for)
+    const was = this.frames, now = frameCounts(player.video());
+    const shown = was && now ? now.total - was.total : 0;
+    if (shown > 0 && (now.dropped - was.dropped) / shown > 0.02 && player.s.kind === 'live' && player.s.url) player.attach(player.s.url);
+    player.wake();
   },
 
   // OK on a channel's listing that's on now: that channel in the box, or full screen if it's playing
@@ -893,6 +901,12 @@ const guideBox = {
   },
   about: {},  // series path → its description
 };
+
+// Frames shown and dropped so far, where the TV's browser counts them
+function frameCounts(v) {
+  const q = v && v.getVideoPlaybackQuality ? v.getVideoPlaybackQuality() : null;
+  return q ? { total: q.totalVideoFrames, dropped: q.droppedVideoFrames } : null;
+}
 
 // OK on a listing: on now, watch it; later, record it (or not, if it's set to record)
 async function guideAiring(chId, i) {
@@ -1710,6 +1724,7 @@ const player = {
       if (this.s !== s) return this.stopById(res.session_id);  // changed channel again meanwhile
       s.sessionId = res.session_id;
       s.captionsInVideo = res.captions !== false;
+      s.url = res.stream_url;
       this.attach(res.stream_url);
       if (dual.on) dual.apply();
     } catch (err) {

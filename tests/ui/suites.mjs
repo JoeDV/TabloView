@@ -852,6 +852,13 @@ export const SUITES = {
     t.check('TV: Back goes full screen', await b.ev(`!player.mini && player.open && !$('#player').classList.contains('mini') && !document.body.classList.contains('mini-guide')`));
     await key('g'); await sleep(1500);
     t.check('TV: G opens it too', await b.ev(`player.mini`));
+    // A TV that dropped frames in the box: full screen starts the stream afresh, from the same session
+    await b.ev(`window.__hls = player.hls; window.__sid = player.s.sessionId; window.__fc = frameCounts;
+      guideBox.frames = { total: 0, dropped: 0 }; frameCounts = () => ({ total: 100, dropped: 50 }); true`);
+    await key('GoBack'); await sleep(500);
+    t.check('TV: choppy in the box, full screen starts the stream again', await b.ev(`frameCounts = window.__fc; !player.mini && player.hls && player.hls !== window.__hls && player.s.sessionId === window.__sid`));
+    t.check('TV: and it plays', await b.waitFor(`player.video().currentTime > 1 && !player.video().paused`, 30000));
+    await key('g'); await sleep(1500);
     await key('GoBack'); await key('GoBack'); await sleep(1200);
     t.check('TV: Back again closes the player', await b.ev(`!player.open`));
   },

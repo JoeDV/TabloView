@@ -265,8 +265,9 @@ h2 { font-size: 1.7vw; margin: 2.4vw 0 1.2vw; color: var(--dim); font-weight: 60
    listing beside it, the Guide below; no menu */
 body.mini-guide .rail, body.mini-guide .clock { display: none; }
 body.mini-guide .screen { left: 0; overflow: hidden; padding: 2vw 2.4vw 0; }
-.player.mini { inset: auto; left: 2.4vw; top: 2vw; width: 30vw; height: 16.875vw; z-index: 6; border-radius: 0.8vw; overflow: hidden;
-  box-shadow: 0 0 0 0.15vw rgba(255,255,255,0.12); }
+/* Square corners and nothing clipped: a rounded, clipped picture is drawn again by the browser on every
+   frame, which slowed the Guide on an onn box (Killah_G, 2026-12-04) */
+.player.mini { inset: auto; left: 2.4vw; top: 2vw; width: 30vw; height: 16.875vw; z-index: 6; }
 .player.mini .osd, .player.mini .skip-banner, .player.mini .pane-label, .player.mini #video2, .player.mini .ch-picker { display: none; }
 .player.mini #video::cue { visibility: hidden; }  /* sized for the whole screen */
 .player.mini .osd-msg { font-size: 1.1vw; padding: 0.8vw 1.2vw; max-width: 26vw; }
