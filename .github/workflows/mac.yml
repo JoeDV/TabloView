@@ -1,0 +1,92 @@
+# Builds the Mac app (TabloView.app for Apple Silicon, in a .dmg) on GitHub's Macs and attaches it to
+# the release. Runs by itself when a release is published (packaging/publish-release.ps1), or by hand
+# for a release that's already out (Actions → Mac app → Run workflow, with its tag, e.g. v1.4.9).
+# The app isn't signed with an Apple Developer ID, so macOS asks once before opening it (MAC.md).
+name: Mac app
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to attach to (e.g. v1.4.9)"
+        required: true
+      ref:
+        description: "Code to build, if not the tag's (e.g. main, for a release made before the Mac app existed)"
+        required: false
+
+permissions:
+  contents: write  # to attach the .dmg to the release
+
+jobs:
+  build:
+    runs-on: macos-14  # Apple Silicon
+    timeout-minutes: 30
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      GH_TOKEN: ${{ github.token }}
+      # FFmpeg 9.1 for Apple Silicon from Martin Riedl's build server (static, x264 and VideoToolbox,
+      # teletext captions), pinned by its checksum
+      FFMPEG_URL: https://ffmpeg.martin-riedl.de/download/macos/arm64/1795207104_9.1/ffmpeg.zip
+      FFMPEG_SHA256: 1f66e9a690a7f1c9e60b012379f8869c11818d1797f45b21dbb2f2564ba61ae1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || env.TAG }}
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Python packages (the Windows build's exact versions, less Windows-only ones)
+        run: |
+          grep -vE '^(#|pefile|pywin32-ctypes|winrt)' packaging/requirements-build.txt > build-reqs.txt
+          python -m pip install --upgrade pip
+          python -m pip install -r build-reqs.txt pyobjc-framework-Quartz
+
+      - name: FFmpeg, the icon and the TV app
+        run: |
+          mkdir -p build/stage/ffmpeg
+          curl -sSfL -o ffmpeg.zip "$FFMPEG_URL"
+          echo "$FFMPEG_SHA256  ffmpeg.zip" | shasum -a 256 -c -
+          unzip -o ffmpeg.zip -d build/stage/ffmpeg
+          chmod +x build/stage/ffmpeg/ffmpeg
+          build/stage/ffmpeg/ffmpeg -hide_banner -version | head -1
+          build/stage/ffmpeg/ffmpeg -hide_banner -encoders | grep -E 'h264_videotoolbox|libx264'
+          python -c "import sys; sys.path.insert(0, '.'); from app.icon import save_icns; save_icns('build/stage/tabloview.icns')"
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern TabloView-TV.apk --dir build/stage
+
+      - name: Build TabloView.app
+        run: |
+          python -m PyInstaller --noconfirm --clean packaging/tabloview-mac.spec
+          # One signature over the whole app (ad hoc: there's no Developer ID); Apple Silicon won't run
+          # code without one
+          codesign --force --deep --sign - dist/TabloView.app
+          codesign --verify --deep --strict dist/TabloView.app
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' dist/TabloView.app/Contents/Info.plist
+
+      - name: It starts, finds its FFmpeg, and answers
+        run: |
+          export TABLOVIEW_HOME="$RUNNER_TEMP/home"
+          dist/TabloView.app/Contents/MacOS/TabloView &
+          ok=
+          for i in $(seq 60); do
+            if curl -sf -H 'X-TabloView: 1' http://127.0.0.1:7070/api/system/info > info.json; then ok=1; break; fi
+            sleep 2
+          done
+          cat "$TABLOVIEW_HOME/logs/tabloview.log" || true
+          [ "$ok" = 1 ]
+          cat info.json; echo
+          python -c "import json; d = json.load(open('info.json')); assert d['mac_app'] and d['ffmpeg_found'] and d['version'] == '${TAG#v}', d"
+          pkill -f TabloView.app/Contents/MacOS/TabloView || true
+
+      - name: Make the .dmg and attach it to the release
+        run: |
+          VERSION="${TAG#v}"
+          mkdir -p dmg
+          cp -R dist/TabloView.app dmg/
+          ln -s /Applications dmg/Applications
+          hdiutil create -volname "TabloView $VERSION" -srcfolder dmg -ov -format UDZO "TabloView-$VERSION-AppleSilicon.dmg"
+          shasum -a 256 "TabloView-$VERSION-AppleSilicon.dmg"
+          gh release upload "$TAG" "TabloView-$VERSION-AppleSilicon.dmg" --repo "$GITHUB_REPOSITORY" --clobber

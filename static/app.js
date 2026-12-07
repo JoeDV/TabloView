@@ -4356,6 +4356,9 @@ PAGES.settings = async (r, token) => {
   const thisPc = !info.packaged ? setCard('Running TabloView', 'It runs in the window you started it from; closing the browser doesn’t stop it.', `
       ${setRow('Stop TabloView', 'To start it again, run its start script (start-mac.sh on a Mac, start-linux.sh on Linux).',
         info.this_computer ? '<button class="btn btn-sm btn-danger" data-action="stop-app">Stop TabloView</button>' : '<span class="dim">From the computer running it</span>')}`)
+    : info.mac_app ? setCard('Mac app', 'TabloView runs in the background, with its icon in the menu bar at the top of the screen. Quit it from there.', `
+      ${setRow('Open at login', 'To start TabloView when you log in: System Settings → General → Login Items, click + under Open at Login and choose TabloView.')}
+      ${boot.notifications_available ? setSwitch('Notify me about recording problems', 'A notification when a recording fails or stops early, when more shows will record at once than you have tuners (in the next 2 days), or when your Tablo’s drive is almost full.', 'notifications', settings.notifications !== false) : ''}`)
     : setCard('Desktop app', 'TabloView runs in the background, in the system tray.', `
       ${boot.supported && !info.this_computer ? setRow('Start with Windows', boot.enabled ? 'On.' : 'Off.', '<span class="dim">From the computer running it</span>')
         : boot.supported ? setSwitch('Start with Windows', boot.locked

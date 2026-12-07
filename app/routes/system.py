@@ -123,6 +123,7 @@ async def system_info(request: Request):
         "version": APP_VERSION,
         "packaged": IS_PACKAGED,
         "store": IS_STORE,
+        "mac_app": IS_PACKAGED and sys.platform == "darwin",
         "ffmpeg_found": Path(FFMPEG_PATH).is_file() or shutil.which(FFMPEG_PATH) is not None,
         "ffmpeg_version": await asyncio.to_thread(ffmpeg_version),
         "listening_on_network": host not in ("127.0.0.1", "localhost") if host else None,
@@ -141,7 +142,8 @@ async def stop_tabloview(request: Request):
     """Stop TabloView, as Ctrl+C in its window would: for copies run from a start script (Mac, Linux,
     or from source), which have no tray icon to quit from. Only from the computer running it."""
     if IS_PACKAGED:
-        raise HTTPException(status_code=400, detail="Quit TabloView from its icon in the system tray")
+        raise HTTPException(status_code=400, detail="Quit TabloView from its icon in the menu bar" if sys.platform == "darwin"
+                            else "Quit TabloView from its icon in the system tray")
     if not lanauth.from_this_pc(request):
         raise HTTPException(status_code=403, detail="TabloView can only be stopped on the computer running it")
     print("[System] Stopping TabloView (Stop TabloView on the Settings page)")

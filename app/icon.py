@@ -39,6 +39,14 @@ def save_ico(path: str) -> None:
     draw_icon(256).save(path, sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
 
 
+def save_icns(path: str) -> None:
+    """The Mac app's icon (packaging/tabloview-mac.spec): drawn on Apple's grid, the rounded square
+    824 of 1024 pixels with room around it, as other Mac apps' icons are."""
+    canvas = Image.new("RGBA", (1024, 1024), (0, 0, 0, 0))
+    canvas.paste(draw_icon(824), (100, 100))
+    canvas.save(path)
+
+
 def save_web_icons(folder: str) -> None:
     """Phones' and tablets' "Add to Home Screen" icons (static/manifest.webmanifest): square, as the
     phone rounds them itself, and Android's maskable one with room around the TV."""

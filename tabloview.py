@@ -1,8 +1,8 @@
 """TabloView desktop launcher.
 
 Runs the local web server, opens TabloView in the default browser, and keeps a system-tray icon
-(Open / Downloads folder / Quit). This is the entry point for the packaged Windows app; developers
-can still run `python -m uvicorn app.main:app` directly.
+(Open / Downloads folder / Quit), in the menu bar on a Mac. This is the entry point for the packaged
+Windows and Mac apps; developers can still run `python -m uvicorn app.main:app` directly.
 """
 
 import asyncio
@@ -232,7 +232,11 @@ class ServerRunner:
 
 def open_folder(path):
     try:
-        os.startfile(str(path))  # Windows only
+        if sys.platform == "darwin":
+            import subprocess
+            subprocess.Popen(["open", str(path)])  # in Finder
+        else:
+            os.startfile(str(path))  # Windows
     except Exception as e:
         print(f"[Launcher] Could not open {path}: {e}")
 
@@ -330,14 +334,20 @@ def closing_notice(icon) -> None:
     while not load_settings().get("closing_notice_shown"):
         time.sleep(30)
         if presence.pages_closed():
+            where = ("click the TabloView icon in the menu bar at the top of the screen" if sys.platform == "darwin"
+                     else "right-click the TabloView icon by the clock")
             icon.notify("TabloView is still running in the background, keeping your library up to date. "
-                        "To close it completely, right-click the TabloView icon by the clock and choose Quit TabloView.",
-                        APP_NAME)
+                        f"To close it completely, {where} and choose Quit TabloView.", APP_NAME)
             save_settings({"closing_notice_shown": True})
 
 
 def _fatal(message: str):
     try:
+        if sys.platform == "darwin":
+            import subprocess
+            quoted = message.replace("\\", "\\\\").replace('"', '\\"')
+            subprocess.run(["osascript", "-e", f'display alert "{APP_NAME}" message "{quoted}" as critical'], timeout=600)
+            return
         import ctypes
         ctypes.windll.user32.MessageBoxW(None, message, APP_NAME, 0x10)
     except Exception:

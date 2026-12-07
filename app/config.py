@@ -57,7 +57,14 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 RESOURCE_DIR = Path(getattr(sys, "_MEIPASS", BASE_DIR))
 STATIC_DIR = RESOURCE_DIR / "static"
 
-if IS_PACKAGED:
+IS_MAC_APP = IS_PACKAGED and sys.platform == "darwin"  # TabloView.app (packaging/tabloview-mac.spec)
+if IS_MAC_APP:
+    # The Mac app: its sign-in, cache and logs where Mac apps keep theirs (the start script's copy
+    # keeps them in the folder it was unzipped to)
+    _local = Path.home() / "Library" / "Application Support"
+    HOME_DIR = Path(os.getenv("TABLOVIEW_HOME") or _local / APP_NAME)
+    DOWNLOADS_DIR = Path.home() / "Downloads" / APP_NAME
+elif IS_PACKAGED:
     _local = Path(os.getenv("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
     HOME_DIR = Path(os.getenv("TABLOVIEW_HOME") or _local / APP_NAME)
     DOWNLOADS_DIR = Path.home() / "Downloads" / APP_NAME
@@ -151,13 +158,18 @@ TABLO_PASSWORD = "" if IS_PACKAGED else os.getenv("TABLO_PASSWORD", "")
 
 def find_ffmpeg() -> str:
     """Locate ffmpeg: bundled copy first, then PATH, then the WinGet install location."""
-    bundled = RESOURCE_DIR / "ffmpeg" / "ffmpeg.exe"
+    bundled = RESOURCE_DIR / "ffmpeg" / ("ffmpeg.exe" if sys.platform == "win32" else "ffmpeg")
     if bundled.is_file():
         return str(bundled)
 
     found = shutil.which("ffmpeg")
     if found:
         return found
+
+    # Homebrew's, for a Mac app started from Finder (its PATH doesn't have Homebrew's folders)
+    for brew in ("/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg"):
+        if sys.platform == "darwin" and os.path.isfile(brew):
+            return brew
 
     user_profile = os.getenv("USERPROFILE", "")
     if user_profile:

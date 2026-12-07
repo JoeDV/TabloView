@@ -1,10 +1,32 @@
 # TabloView on a Mac
 
-TabloView doesn't have a Mac app yet, but you can run it from its source code. It works on Apple Silicon (M1 and later) and Intel Macs. This is a test: please tell JoeDV on the Tablo Community Forum how it goes.
-
 You need a **Tablo 4th Gen** on the same home network as your Mac, and your Tablo account.
 
-## One-time setup
+## The Mac app (Apple Silicon: M1 and later)
+
+1. From the [latest release](https://github.com/JoeDV/TabloView/releases/latest), download **TabloView-<version>-AppleSilicon.dmg**.
+2. Open it and drag **TabloView** into **Applications**.
+3. Open TabloView from Applications. It isn't signed by Apple (that needs a paid Apple developer account), so the first time macOS says it can't check it for malware:
+   - Click **Done** (or **OK**), then open **System Settings → Privacy & Security**, scroll down to the message about TabloView and click **Open Anyway**. Enter your Mac's password if asked, then click **Open Anyway** again.
+   - On macOS 14 or earlier you can instead right-click TabloView in Applications, choose **Open**, then **Open**.
+   - macOS asks only this once.
+4. If macOS asks whether TabloView may find devices on your local network, click **Allow**. Otherwise TabloView can't reach your Tablo.
+
+TabloView opens in your browser. Sign in with your Tablo account; the first sync of your recordings and guide takes a minute or two.
+
+- TabloView keeps running in the background, with its **icon in the menu bar** at the top of the screen: click it to open TabloView, open the exports folder, check for updates, or quit.
+- To start it when you log in: **System Settings → General → Login Items**, click **+** under **Open at Login**, and choose TabloView.
+- FFmpeg comes with the app; there's nothing else to install.
+- Your sign-in, settings and library are in `~/Library/Application Support/TabloView`, and MP4 exports go to `Downloads/TabloView` (choose another folder under **Settings → Storage → Exports**).
+- **To update**, download the new .dmg and drag TabloView into Applications again, replacing the old one. Quit TabloView from its menu bar icon first. Your sign-in and settings stay.
+- **To remove it**, quit it, drag TabloView from Applications to the Trash, and delete the `~/Library/Application Support/TabloView` folder.
+- Already running TabloView from Terminal? Your sign-in and settings don't carry over by themselves: copy the `data` folder from your TabloView folder into `~/Library/Application Support/TabloView/` before opening the app the first time.
+
+## Running it from Terminal (Intel Macs)
+
+An Intel Mac (or anyone who prefers it) can run TabloView from its source code, the **TabloView-<version>-mac.zip** download. It works on Apple Silicon too.
+
+### One-time setup
 
 1. **Install Homebrew** if you don't have it. Open **Terminal** (Applications → Utilities) and paste the command shown on https://brew.sh, then follow its instructions.
 2. **Install Python and FFmpeg.** In Terminal:
@@ -13,7 +35,7 @@ You need a **Tablo 4th Gen** on the same home network as your Mac, and your Tabl
    ```
 3. **Unzip TabloView** somewhere you'll keep it, for example your home folder, so you have a `TabloView` folder.
 
-## Starting TabloView
+### Starting TabloView
 
 In Terminal, type `bash ` (with a space after it), drag the **start-mac.sh** file from the TabloView folder into the Terminal window, and press Return.
 
