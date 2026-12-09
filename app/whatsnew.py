@@ -13,6 +13,13 @@ from .settings import load_settings, save_settings
 
 # Newest first. Keep in step with packaging/release-notes.txt and the Store listing's "What's new".
 NOTES: Dict[str, List[str]] = {
+    "1.5.0": [
+        "Profiles for everyone in the house (Settings → General → Profiles, up to six): each person has their own watched marks, places to resume, Continue watching and unwatched counts, on the PC and the TV. With one profile or none, nothing changes.",
+        "With profiles, Delete removes a recording for you only. Your Tablo keeps it until everyone who watches that show has watched it or deleted it too. Delete for everyone deletes it straight away, and a show's page lists what you deleted that's still on the Tablo, with Bring back.",
+        "My shows: TabloView notes who set each show to record. The Library and Home show your shows, with All shows a click away, and a show's page and Scheduled say who set it to record. To watch someone else's show, choose Add to My shows on its page.",
+        "A TabloView app for Macs with Apple Silicon: download the .dmg from GitHub and drag it to Applications. It runs from the menu bar and comes with FFmpeg.",
+        "Finding commercials without Claude: a station's box that stays on screen the whole time is no longer taken for the CBS eye, and Fox's promos just before the show comes back are skipped with the break. Unwatched recordings affected are found again by themselves.",
+    ],
     "1.4.9": [
         "Recordings with their own times now show their full length in lists: a 2-hour game set to end 30 minutes late is 2 h 30 min.",
         "On the TV, scrolling the Guide while watching live TV should be smoother on slower TV boxes, and if the picture struggled in its box, going back to full screen starts the channel again so it isn't choppy.",
