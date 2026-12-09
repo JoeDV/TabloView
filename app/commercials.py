@@ -98,6 +98,10 @@ EYE_LIGHTER = 8
 EYE_PIXEL_SHARE = 0.35
 EYE_MIN_PIXELS = 20
 EYE_ON = 0.3
+# A "logo" on in this share of the seconds is on through the ads too, so it's something else: a
+# station's weather banner (Tracker on WTTK, 2026-12-07: "Severe Thunderstorm Watch" in the top left
+# all hour, ads and all; the eye was faint in the bottom left). The eye is on for about 70-80%
+EYE_ALWAYS = 0.95
 EYE_EDGE = 3
 EYE_GONE_EARLY = 20  # a break starts at the first black frame this long after the eye goes
 # The eye on this long without a break (gaps of EYE_SHOW_GAP allowed) is the show, whatever colour says:
@@ -402,7 +406,7 @@ def _find_breaks(hists: List[List[float]], blacks: List[float], corners: Optiona
     if how is not None:
         how["by"] = "colour"  # which way it went, saved with the result: a later fix can redo just these
     breaks = _colour_breaks(hists, blacks, edges, quiet, program_end)
-    if not eye:
+    if not eye or _always_on(eye):  # (measured before EYE_ALWAYS: a banner kept every break out)
         return breaks
     # A faint logo (the CBS eye) as well: a break found either way. On three CBS recordings the eye
     # alone never skipped any show and found what colour missed (Survivor 59% -> 96% of the ads),
@@ -691,6 +695,61 @@ def redo_eye_shows() -> None:
     save_settings({"eye_shows_redone": True})
 
 
+def redo_banner_eyes() -> None:
+    """Once: unwatched recordings found by colour and an "eye" that was really a station banner on all
+    the time (EYE_ALWAYS; Tracker 2026-12-07: no breaks at all) are read again, for the real eye."""
+    if load_settings().get("banner_eyes_redone"):
+        return
+    with get_connection() as conn:
+        rows = [r["episode_id"] for r in conn.execute(
+            """SELECT c.episode_id FROM commercials c JOIN episodes e ON e.id = c.episode_id
+               WHERE c.status = 'done' AND c.found_by = 'colour+eye' AND NOT COALESCE(c.by_claude, 0)
+               AND e.status != 'Watched'""").fetchall()]
+    redo = []
+    for episode_id in rows:
+        try:
+            feats = load_features(episode_id)
+        except (OSError, ValueError, TypeError):
+            continue
+        if feats and _always_on(feats.get("eye")):
+            _features_path(episode_id).unlink(missing_ok=True)  # measured again, from the recording
+            redo.append(episode_id)
+    if redo:
+        print(f"[Commercials] Finding the breaks again in {len(redo)} recording(s) where a banner was taken for the CBS eye")
+        queue_redo(*redo)
+    save_settings({"banner_eyes_redone": True})
+
+
+def redo_rating_ends() -> None:
+    """Once: unwatched recordings found without Claude where the show's rating shows up to
+    RATING_AFTER seconds after a break's end are found again from their saved measurements (no new
+    read): a break ended there at a black frame between promos when the show came back without one
+    (Hell's Kitchen 2026-12-04, Fox's promos left in)."""
+    import json
+    if load_settings().get("rating_ends_redone"):
+        return
+    with get_connection() as conn:
+        rows = conn.execute("""SELECT c.episode_id, c.breaks_json FROM commercials c JOIN episodes e ON e.id = c.episode_id
+                               WHERE c.status = 'done' AND NOT COALESCE(c.by_claude, 0)
+                               AND e.status != 'Watched'""").fetchall()
+    redo = []
+    for r in rows:
+        try:
+            ends = [b["end"] for b in json.loads(r["breaks_json"] or "[]")]
+        except ValueError:
+            continue
+        try:
+            feats = load_features(r["episode_id"]) if ends else None
+        except (OSError, ValueError, TypeError):
+            continue
+        if feats and any(end + 1 < s <= end + RATING_AFTER for s, _ in feats.get("rating") or [] for end in ends):
+            redo.append(r["episode_id"])
+    if redo:
+        print(f"[Commercials] Finding the breaks again in {len(redo)} recording(s) with promos left in before the show's rating")
+        queue_redo(*redo)
+    save_settings({"rating_ends_redone": True})
+
+
 def pending(shows: Optional[List[str]] = None) -> List[Dict[str, str]]:
     """Finished recordings not analyzed yet: single ones asked for first, then the unwatched ones of
     the enabled shows, newest first."""
@@ -848,6 +907,9 @@ def eye_scores(path) -> Optional[List[float]]:
     def bits(sec: int, k: int) -> bytes:
         return data[sec * per + k * per_corner:sec * per + (k + 1) * per_corner]
 
+    def scores(k: int, logo: List[Tuple[int, int]]) -> List[float]:
+        return [sum(1 for j, mask in logo if bits(sec, k)[j] & mask) / len(logo) for sec in range(n)]
+
     best = None
     for k in range(4):
         # How often each pixel is lit, from every EYE_SAMPLE-th second
@@ -865,11 +927,15 @@ def eye_scores(path) -> Optional[List[float]]:
         logo = [(i // 8, 0x80 >> (i % 8)) for i, cnt in enumerate(counts) if cnt > cut
                 and EYE_EDGE <= i % (row * 8) < EYE_W - EYE_EDGE and EYE_EDGE <= i // (row * 8) < EYE_H - EYE_EDGE]
         if len(logo) >= EYE_MIN_PIXELS and (best is None or len(logo) > len(best[1])):
-            best = (k, logo)
-    if best is None:
-        return None
-    k, logo = best
-    return [sum(1 for j, mask in logo if bits(sec, k)[j] & mask) / len(logo) for sec in range(n)]
+            got = scores(k, logo)
+            if not _always_on(got):  # a banner, not a logo: the next corner's
+                best = (k, logo, got)
+    return best[2] if best else None
+
+
+def _always_on(eye: Optional[List[float]]) -> bool:
+    """The "eye" never goes off, ads included: a banner, not the logo (EYE_ALWAYS)."""
+    return bool(eye) and sum(1 for v in eye if v >= EYE_ON) >= EYE_ALWAYS * len(eye)
 
 
 def rating_path(log_path) -> Path:
@@ -979,7 +1045,8 @@ def _not_over_rating(breaks: Optional[List[Dict[str, float]]], rating: List[Sequ
     """Whatever shows the show's own rating is the show: a break that runs into it ends at the last
     black frame before it (the show came back there), one that starts while it shows starts after it,
     and what's left shorter than a break isn't one. A break ending up to RATING_AFTER seconds before
-    the rating shows ends at the last black-and-silent moment (edges) before the rating instead."""
+    the rating shows ends at the last black-and-silent moment (edges) before the rating instead, or
+    the last black frame, or just before the rating."""
     if not breaks or not rating:
         return breaks
     out = []
@@ -992,8 +1059,12 @@ def _not_over_rating(breaks: Optional[List[Dict[str, float]]], rating: List[Sequ
                 back = [x for x in blacks if max(start, s - RATING_LOOKBACK) < x <= s]
                 end = max(back) if back else s - 2.0
             elif end <= s <= end + RATING_AFTER:
-                later = [x for x in edges if end < x <= s]
-                end = max(later) if later else end
+                # Fox comes back without a black-and-silent moment (Hell's Kitchen 2026-12-04: the
+                # break ended at a black frame between two promos, and 22 s of a promo for Memory of
+                # a Killer played as the show): then at the last black frame, else just before the rating
+                # (end + 1: the end is rounded, and the black frame it was set to can be a hair after)
+                later = [x for x in edges if end + 1 < x <= s] or [x for x in blacks if end + 1 < x <= s]
+                end = max(later) if later else max(end, s - 2.0)
         if end - start >= MIN_BREAK_SECONDS:
             out.append({"start": round(start, 1), "end": round(end, 1)})
     return out
@@ -1212,6 +1283,8 @@ async def worker_loop() -> None:
         print(f"[Commercials] Couldn't look for over-long breaks: {e}")
     try:
         await asyncio.to_thread(redo_eye_shows)
+        await asyncio.to_thread(redo_banner_eyes)
+        await asyncio.to_thread(redo_rating_ends)
     except Exception as e:
         print(f"[Commercials] Couldn't look for breaks to find again: {e}")
     while True:

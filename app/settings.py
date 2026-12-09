@@ -73,6 +73,8 @@ DEFAULTS: Dict[str, Any] = {
     "commercial_redo": [],
     "long_logo_breaks_redone": False,  # the one-time look for over-long logo breaks (commercials.redo_long_logo_breaks)
     "eye_shows_redone": False,  # the one-time redo of colour+eye results (commercials.redo_eye_shows)
+    "rating_ends_redone": False,  # the one-time redo of breaks ending before Fox's promos (commercials.redo_rating_ends)
+    "banner_eyes_redone": False,  # the one-time redo where a banner was taken for the eye (commercials.redo_banner_eyes)
     "auto_export_shows": [],  # show ids whose new recordings are exported to MP4 automatically (app/autoexport.py)
     "skip_commercials": False,  # skip breaks automatically in the player (otherwise a Skip button)
     "tvmaze": True,  # show schedules and episode numbers from TVmaze (app/tvmaze.py; no key)

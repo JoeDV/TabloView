@@ -175,6 +175,21 @@ class EyeTests(unittest.TestCase):
         self.assertIsNotNone(eye)
         self.assertEqual([round(v) for v in eye[195:205]], [1] * 5 + [0] * 5)
 
+    def test_a_banner_on_all_the_time_isnt_the_eye(self):
+        # top left: a bigger weather banner lit every second, ads too; bottom left: the eye, off in the ads
+        ring = {(x, y) for x in range(20, 30) for y in range(40, 50) if x in (20, 29) or y in (40, 49)}
+        banner = {(x, y) for x in range(10, 90) for y in range(10, 20)}
+        ads = range(200, 260)
+        path = self.mask_file(400, lambda sec, k, x, y: (k == 0 and (x, y) in banner)
+                              or (k == 2 and (x, y) in ring and sec not in ads))
+        eye = c.eye_scores(path)
+        self.assertIsNotNone(eye)
+        self.assertEqual([round(v) for v in eye[195:205]], [1] * 5 + [0] * 5)
+
+    def test_breaks_with_a_banner_saved_as_the_eye_are_colours(self):
+        self.assertTrue(c._always_on([1.0] * 1000))
+        self.assertFalse(c._always_on([1.0] * 750 + [0.0] * 250))
+
     def test_no_corner_with_a_logo(self):
         self.assertIsNone(c.eye_scores(self.mask_file(300, lambda sec, k, x, y: x == 0)))
 
@@ -262,6 +277,15 @@ class RatingTests(unittest.TestCase):
         ])
         self.assertEqual(c._not_over_rating(breaks, [], []), breaks)
         self.assertIsNone(c._not_over_rating(None, rating, []))
+
+    def test_fox_back_without_a_black_frame(self):
+        # Hell's Kitchen: the break ended at a black frame between promos (868.5, a hair after 868.5
+        # rounded); the show and its rating back at 890 with no black frame. Another with one at 2262
+        rating = [(890, 895), (2270, 2275)]
+        blacks = [835.2, 868.52, 2248.8, 2262.0]
+        found = c._not_over_rating([{"start": 713.0, "end": 868.5}, {"start": 2048.0, "end": 2248.8}],
+                                   rating, blacks, [])
+        self.assertEqual(found, [{"start": 713.0, "end": 888.0}, {"start": 2048.0, "end": 2262.0}])
 
 
 class AskedDoneTests(unittest.TestCase):
