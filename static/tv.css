@@ -282,3 +282,6 @@ body.mini-guide .screen { left: 0; overflow: hidden; padding: 2vw 2.4vw 0; }
 .mini-hint { font-size: 1.1vw; align-self: center; }
 body.mini-guide .subtabs { margin-bottom: 0.8vw; }
 body.mini-guide .epg { height: calc(100vh - 2vw - 16.875vw - 1.2vw - 4.4vw); }
+
+/* Profiles: who's watching, in the menu (tv.js useProfile) */
+.profile-dot { width: 2.1vw; height: 2.1vw; border-radius: 50%; flex-shrink: 0; display: grid; place-items: center; color: #fff; font-style: normal; font-size: 1.15vw; font-weight: 700; }

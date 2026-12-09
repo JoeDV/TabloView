@@ -237,6 +237,7 @@ const HOME_ROWS = ['continue', 'onnow', 'recent', 'soon', 'alerts'];  // TV view
 
 async function showHome() {
   loading('#/');
+  if (multiProfile()) await loadMyShows();
   const [progress, shows, , upcoming, settings, alerts] = await Promise.allSettled([
     api('/api/episodes/in_progress'), api('/api/shows'), loadLive(), api('/api/guide/upcoming'), api('/api/settings'),
     api('/api/guide/alerts'),
@@ -278,13 +279,14 @@ async function showHome() {
     </button>`;
   }));
 
-  const recent = (shows.status === 'fulfilled' ? shows.value.shows || [] : [])
+  const recent = (shows.status === 'fulfilled' ? shows.value.shows || [] : []).filter(s => !onlyMine() || s.mine !== false)
     .sort((a, b) => String(b.latest_recording_date || '').localeCompare(String(a.latest_recording_date || ''))).slice(0, 20);
   shelf('recent', 'Recently recorded', recent.map(s => showTile(s, 'wide', 'rr')));
 
   // What the Tablo will record in the next 48 hours
   const horizon = now + 48 * 3600000;
-  const soon = (upcoming.status === 'fulfilled' ? upcoming.value.recordings || [] : []).filter(a => new Date(a.air_datetime).getTime() < horizon).slice(0, 12);
+  const soon = (upcoming.status === 'fulfilled' ? upcoming.value.recordings || [] : [])
+    .filter(a => new Date(a.air_datetime).getTime() < horizon && (!onlyMine() || isMyShow(a.show_title))).slice(0, 12);
   shelf('soon', 'Recording soon', soon.map((a, i) => {
     const t = new Date(a.air_datetime).getTime();
     const when = t <= now ? '<span class="tag live">REC</span>' : esc(`${fmt.dayLabel(a.air_datetime)} ${fmt.time(t)}`);
@@ -341,6 +343,8 @@ async function showLibrary() {
   try { shows = (await api('/api/shows')).shows || []; } catch (err) { return failed(err, '#/library'); }
   if (!shows.length) return setScreen('<div class="empty">No recordings yet.</div>', '#/library');
   const p = libraryPrefs();
+  const all = shows.length;
+  if (onlyMine()) shows = shows.filter(s => s.mine !== false);
   if (p.unwatched) shows = shows.filter(s => s.unwatched_count > 0);
   // A to Z without "The", "A" or "An", as on the PC
   const bare = t => String(t || '').replace(/^(the|an|a)\s+/i, '');
@@ -352,9 +356,10 @@ async function showLibrary() {
       ${opt('layout', 'wide', 'Wide', p.layout === 'wide')}${opt('layout', 'posters', 'Posters', p.layout === 'posters')}<span class="gap"></span>
       ${opt('sort', 'recent', 'Newest', p.sort === 'recent')}${opt('sort', 'az', 'A to Z', p.sort === 'az')}<span class="gap"></span>
       ${opt('unwatched', p.unwatched ? '0' : '1', p.unwatched ? '✓ Not watched only' : 'Not watched only', p.unwatched)}
+      ${multiProfile() ? `<span class="gap"></span>${opt('whose', 'mine', 'My shows', onlyMine())}${opt('whose', 'all', 'All shows', !onlyMine())}` : ''}
     </div>
     ${shows.length ? `<div class="grid ${p.layout}">${shows.map(s => showTile(s, p.layout, 'show')).join('')}</div>`
-      : '<div class="empty">Everything here has been watched.</div>'}`, '#/library');
+      : `<div class="empty">${onlyMine() && all ? 'None of your shows here yet. Shows you set to record, or watch, show up here. The rest are under All shows.' : 'Everything here has been watched.'}</div>`}`, '#/library');
 }
 
 const seasonOf = e => (Number(e.season_number) > 0 ? Number(e.season_number) : 0);
@@ -389,7 +394,10 @@ function renderShow(id) {
       <div class="dim">${all.length === 1 ? '1 recording' : `${all.length} recordings`}${unwatched ? ` · ${unwatched} not watched` : ''}${scheduleNote(d.show_title || show.title, show.category)}</div>
       ${show.description ? `<p class="desc">${esc(show.description)}</p>` : ''}
       ${streamingLine(d.show_title || show.title, show.category)}
-      ${deletable ? `<div class="actions" style="margin-top:1vw"><button class="btn f" data-act="delete-watched" data-show="${esc(id)}" data-count="${deletable}" data-key="delete-watched">Delete watched (${deletable})</button></div>` : ''}
+      ${multiProfile() && (show.owners || []).length ? `<div class="dim">Set to record by ${esc(show.owners.join(' and '))}</div>` : ''}
+      ${deletable || (multiProfile() && show.mine === false) ? `<div class="actions" style="margin-top:1vw">
+        ${multiProfile() && show.mine === false ? `<button class="btn f" data-act="my-show" data-show="${esc(id)}" data-key="my-show">Add to My shows</button>` : ''}
+        ${deletable ? `<button class="btn f" data-act="delete-watched" data-show="${esc(id)}" data-count="${deletable}" data-key="delete-watched">Delete watched (${deletable})</button>` : ''}</div>` : ''}
     </div>
     ${seasons.length > 1 ? `<div class="subtabs">${seasons.map(n => `<button class="btn f ${n === season ? 'primary' : ''}" data-act="season" data-show="${esc(id)}" data-season="${n}" data-key="season-${n}">${n ? `Season ${n}` : 'Other'}</button>`).join('')}</div>` : ''}
     ${eps.length ? `<div class="rows">${eps.map(e => {
@@ -458,15 +466,76 @@ function streamingText(a) {
   return `Streaming on ${a.services.map(s => `<b>${esc(s.name)}</b>${s.free ? ' (free)' : ''}`).join(', ')} <span class="dim">(listings from JustWatch)</span>`;
 }
 
+// Profiles (app/profiles.py): with two or more, the TV asks who's watching once and remembers; every
+// request says who (X-Profile). Their own watched marks, places to resume and deleted recordings
+const profiles = { list: [], current: null, shows: { owners: {}, mine: [] } };
+const multiProfile = () => profiles.list.length > 1;
+// My shows (as on the PC): who set each show to record, by its library id; a show nobody set to
+// record with profiles is everyone's
+const showKey = t => String(t || '').toLowerCase().replace(/[^\p{L}\p{N}_\s-]/gu, '').trim().replace(/[-\s]+/g, '-');
+const isMyShow = title => {
+  if (!multiProfile()) return true;
+  const k = showKey(title);
+  return !(profiles.shows.owners[k] || []).length || profiles.shows.mine.includes(k);
+};
+const onlyMine = () => multiProfile() && stored('tv_lib_whose', 'mine') !== 'all';
+const loadMyShows = () => api('/api/profiles/shows').then(r => { if (r && r.owners) profiles.shows = r; }).catch(() => {});
+
+function useProfile(p) {
+  profiles.current = p;
+  if (p) {
+    API_HEADERS['X-Profile'] = String(p.id);
+    try { localStorage.setItem('tv_profile', String(p.id)); } catch { /* asked again next time */ }
+  } else delete API_HEADERS['X-Profile'];
+  const nav = $('#profileNav');
+  if (nav) {
+    nav.classList.toggle('hidden', !p);
+    nav.innerHTML = p ? `<i class="profile-dot" style="background:${esc(p.colour || '#5b8cff')}">${esc(p.name.charAt(0).toUpperCase())}</i><span>${esc(p.name)}</span>` : '';
+  }
+}
+
+const pickProfile = cancel => choose('Who’s watching?', 'Each person has their own watched marks, places to resume and deleted recordings.',
+  [...profiles.list.map(p => ({ label: p.name, value: p, primary: profiles.current ? p.id === profiles.current.id : p.main })),
+    ...(cancel ? [{ label: 'Cancel', value: null }] : [])]);
+
+async function loadProfiles() {
+  try { profiles.list = (await api('/api/profiles')).profiles || []; } catch { profiles.list = []; }
+  if (!multiProfile()) { useProfile(null); return; }
+  let saved = null;
+  try { saved = profiles.list.find(p => String(p.id) === localStorage.getItem('tv_profile')); } catch { /* ask */ }
+  useProfile(saved || await pickProfile(false) || profiles.list[0]);
+  await loadMyShows();
+}
+
+async function switchProfile() {
+  const p = await pickProfile(true);
+  if (!p || (profiles.current && p.id === profiles.current.id)) return;
+  useProfile(p);
+  location.hash = '#/';
+  location.reload();
+}
+
+// Delete with profiles: for this person (the Tablo keeps it for the others) or for everyone.
+// 'me', 'everyone' or false
+function askDelete(title, single, subject, them = false) {
+  if (!multiProfile()) {
+    return choose(title, single, [{ label: 'Cancel', value: false }, { label: 'Delete', value: 'everyone', danger: true }]);
+  }
+  const it = them ? 'them' : 'it';
+  return choose(title, `${subject} ${them ? 'are' : 'is'} deleted for you (${profiles.current.name}). Your Tablo keeps ${it} until everyone who watches the show has watched ${it} or deleted ${it} too.`,
+    [{ label: 'Delete for me', value: 'me', primary: true }, { label: 'Delete for everyone', value: 'everyone', danger: true }, { label: 'Cancel', value: false }]);
+}
+
 // A show's watched recordings, all at once (protected ones are kept, as on the PC)
 async function deleteWatched(id, n) {
   const d = state.shows[id] || {};
   const title = d.show_title || (d.show || {}).title || 'this show';
-  if (!await choose(`Delete ${n === 1 ? 'the watched recording' : `${n} watched recordings`}?`,
+  const how = await askDelete(`Delete ${n === 1 ? 'the watched recording' : `${n} watched recordings`}?`,
     `${n === 1 ? 'It' : 'They'} will be removed from your Tablo for good. Protected recordings of ${title} are kept.`,
-    [{ label: 'Cancel', value: false }, { label: 'Delete', value: true, danger: true }])) return;
+    n === 1 ? `The recording of ${title} you’ve watched` : `The ${n} recordings of ${title} you’ve watched`, n > 1);
+  if (!how) return;
   try {
-    const res = await api(`/api/shows/delete_watched?show_id=${encodeURIComponent(id)}`, { method: 'POST' });
+    const res = await api(`/api/shows/delete_watched?show_id=${encodeURIComponent(id)}${how === 'everyone' ? '&everyone=true' : ''}`, { method: 'POST' });
     (res.deleted_ids || []).forEach(x => state.eps.delete(x));
     await showShow(id);
     if (res.errors && res.errors.length) await choose(`${res.errors.length} couldn't be deleted`, res.errors[0], [{ label: 'OK', value: 1 }]);
@@ -523,11 +592,11 @@ async function episodeAction(act, id) {
       await api(`/api/episodes/${encodeURIComponent(id)}/protected`, { method: 'POST', body: JSON.stringify({ protected: !e.protected }) });
       e.protected = !e.protected;
     } else if (act === 'delete') {
-      const ok = await choose(e.protected ? 'Delete this protected recording?' : 'Delete this recording?',
-        `${[e.show_title, epLine(e)].filter(Boolean).join(' · ')} will be removed from your Tablo for good.${e.protected ? ' It\'s protected, so it would otherwise be kept.' : ''}`,
-        [{ label: 'Cancel', value: false }, { label: 'Delete', value: true, danger: true }]);
-      if (!ok) return;
-      await api(`/api/episodes/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      const name = [e.show_title, epLine(e)].filter(Boolean).join(' · ');
+      const how = await askDelete(e.protected ? 'Delete this protected recording?' : 'Delete this recording?',
+        `${name} will be removed from your Tablo for good.${e.protected ? ' It’s protected, so it would otherwise be kept.' : ''}`, name);
+      if (!how) return;
+      await api(`/api/episodes/${encodeURIComponent(id)}${how === 'everyone' ? '?everyone=true' : ''}`, { method: 'DELETE' });
       state.eps.delete(id);
       history.back();
       return;
@@ -2509,6 +2578,12 @@ function onClick(e) {
   else if (act === 'g-air') guideAiring(el.dataset.ch, Number(el.dataset.i));
   else if (act === 'alert') alertAiring(Number(el.dataset.i));
   else if (act === 'phone-remote') phoneDialog();
+  else if (act === 'switch-profile') switchProfile();
+  else if (act === 'my-show') {
+    api('/api/profiles/shows', { method: 'POST', body: JSON.stringify({ show_id: el.dataset.show, mine: true }) })
+      .then(r => { profiles.shows = r; return showShow(el.dataset.show); })
+      .catch(err => choose("Couldn't add it", err.message, [{ label: 'OK', value: 1 }]));
+  }
   else if (act === 'reload') location.reload();
   else if (act === 'upcoming') upcomingAction(Number(el.dataset.i));
   else if (act === 'delete-watched') deleteWatched(el.dataset.show, Number(el.dataset.count));
@@ -2747,8 +2822,8 @@ function init() {
   setInterval(() => reminders.check(), 30000);
   api('/api/settings').then(s => { state.shapes = s.picture_shapes || {}; state.stopAfterSearch = s.stop_after_search !== false; }).catch(() => {});
   if (location.hash === '#/play') location.replace('#/');
-  route();
-  phoneRemote.start();
+  // Who's watching first (with profiles), so every list is theirs
+  loadProfiles().finally(() => { route(); phoneRemote.start(); });
 }
 
 init();

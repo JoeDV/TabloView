@@ -112,5 +112,8 @@ async def record_airing(req: RecordRequest):
     if resp.status_code not in (200, 204):
         raise HTTPException(status_code=502, detail=f"Tablo error {resp.status_code}: {resp.text[:120]}")
     streaming.forget_upcoming()  # Live TV's "Rec" marks
+    if req.scheduled:
+        from .. import profiles
+        profiles.note_recording(airing.get("show_title") or airing.get("title"))
     state = (await schedule_states([req.airing_id])).get(req.airing_id)
     return {"airing_id": req.airing_id, "schedule_state": state}

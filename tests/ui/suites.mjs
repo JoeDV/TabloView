@@ -571,6 +571,60 @@ export const SUITES = {
     await b.ev(`document.querySelector('#dialog [data-choice]')?.click(), true`);
   },
 
+  // Profiles (app/profiles.py), with two of them faked: Who's watching?, the sidebar's switcher, the
+  // header on every request, Settings → Profiles, and Delete for me / for everyone
+  async profiles(b, t) {
+    await b.open('#/');
+    const two = JSON.stringify({ max: 6, profiles: [{ id: 1, name: 'Joe', colour: '#5b8cff', main: true }, { id: 2, name: 'Jane', colour: '#ef6c57', main: false }] });
+    t.check('No profiles: no switcher', await b.ev(`document.getElementById('profileChip').classList.contains('hidden') && !API_HEADERS['X-Profile']`));
+    await b.ev(`localStorage.removeItem('tv_profile'); window.__fake['/api/profiles'] = ${two}; loadProfiles(); true`);
+    t.check('Two profiles: Who’s watching? with both', await b.waitFor(`document.querySelectorAll('.profile-screen .profile-choice').length === 2`, 10000));
+    await b.ev(`document.querySelector('.profile-choice[data-id="2"]').click()`);
+    t.check('Choosing Jane: her name in the menu, and every request says so', await b.waitFor(`!document.getElementById('profileChip').classList.contains('hidden')
+      && /Jane/.test(document.getElementById('profileChip').textContent) && API_HEADERS['X-Profile'] === '2' && localStorage.getItem('tv_profile') === '2'`, 5000));
+    await b.ev(`loadProfiles(); true`);
+    await sleep(500);
+    t.check('Next time: remembered, not asked', await b.ev(`!document.querySelector('.profile-screen') && API_HEADERS['X-Profile'] === '2'`));
+    await b.go('#/settings', `document.querySelector('[data-action="profile-add"]')`);
+    t.check('Settings → Profiles lists both; the first can’t be removed', await b.ev(`document.querySelectorAll('[data-action="profile-rename"]').length === 2
+      && document.querySelectorAll('[data-action="profile-remove"]').length === 1 && document.querySelector('[data-action="profile-remove"]').dataset.id === '2'`));
+    await b.ev(`window.__how = null; askDelete({ title: 'Delete this recording?', single: 'x', subject: '“Pilot”' }).then(v => { window.__how = v; }); true`);
+    t.check('Delete asks: for me, or for everyone', await b.waitFor(`/deleted for you \\(Jane\\)/.test(document.querySelector('.overlay .dialog-text')?.textContent || '')
+      && !!document.querySelector('.overlay [data-value="me"]') && !!document.querySelector('.overlay [data-value="everyone"]')`, 5000));
+    await b.ev(`document.querySelector('.overlay [data-value="me"]').click()`);
+    t.check('Delete for me answers me', await b.waitFor(`window.__how === 'me'`, 3000));
+    await b.ev(`window.__fake['/api/profiles'] = { max: 6, profiles: [] }; localStorage.removeItem('tv_profile'); loadProfiles(); true`);
+    await sleep(500);
+    t.check('Back to no profiles: nothing asked, no header', await b.ev(`!API_HEADERS['X-Profile'] && document.getElementById('profileChip').classList.contains('hidden')`));
+  },
+
+  async tvprofiles(b, t) {
+    await b.send('Page.navigate', { url: `${BASE}/tv#/` });
+    await b.waitFor(`typeof showHome === 'function' && !!document.querySelector('.shelf, .empty')`, 30000);
+    t.check('TV: no profiles, no menu entry', await b.ev(`document.getElementById('profileNav').classList.contains('hidden')`));
+    const two = JSON.stringify({ max: 6, profiles: [{ id: 1, name: 'Joe', colour: '#5b8cff', main: true }, { id: 2, name: 'Jane', colour: '#ef6c57', main: false }] });
+    await b.ev(`localStorage.removeItem('tv_profile'); window.__fake['/api/profiles'] = ${two}; loadProfiles(); true`);
+    t.check('TV: Who’s watching? with both names', await b.waitFor(`/Who/.test(document.querySelector('#dialog .dialog-title')?.textContent || '')
+      && [...document.querySelectorAll('#dialog [data-choice]')].map(x => x.textContent).join() === 'Joe,Jane'`, 10000));
+    await b.ev(`[...document.querySelectorAll('#dialog [data-choice]')].find(x => x.textContent === 'Jane').click(), true`);
+    t.check('TV: Jane in the menu and on every request', await b.waitFor(`/Jane/.test(document.getElementById('profileNav').textContent) && API_HEADERS['X-Profile'] === '2'`, 5000));
+    await b.ev(`window.__how = null; askDelete('Delete this recording?', 'x', 'Pilot').then(v => { window.__how = v; }); true`);
+    t.check('TV: Delete for me first, then for everyone', await b.waitFor(`[...document.querySelectorAll('#dialog [data-choice]')].map(x => x.textContent).join() === 'Delete for me,Delete for everyone,Cancel'`, 5000));
+    await b.ev(`document.querySelector('#dialog [data-choice="0"]').click(), true`);
+    t.check('TV: Delete for me answers me', await b.waitFor(`window.__how === 'me'`, 3000));
+    // My shows: Joe set one to record, the other is nobody's (everyone's)
+    const lib = JSON.stringify({ shows: [
+      { id: 'joes-show', title: 'Joes Show', episode_count: 2, unwatched_count: 2, owners: ['Joe'], mine: false },
+      { id: 'shared-show', title: 'Shared Show', episode_count: 1, unwatched_count: 1, owners: [], mine: true }] });
+    await b.ev(`window.__fake['/api/shows'] = ${lib}; localStorage.removeItem('tv_lib_whose'); location.hash = '#/library'; true`);
+    t.check('TV: Library shows My shows: Joe’s show left out', await b.waitFor(`document.querySelectorAll('[data-act="lib-opt"][data-opt="whose"]').length === 2
+      && /Shared Show/.test(document.body.textContent) && !/Joes Show/.test(document.body.textContent)`, 10000));
+    await b.ev(`document.querySelector('[data-act="lib-opt"][data-opt="whose"][data-value="all"]').click(), true`);
+    t.check('TV: All shows has both', await b.waitFor(`/Joes Show/.test(document.body.textContent) && /Shared Show/.test(document.body.textContent)`, 5000));
+    t.check('TV: a show nobody set to record is everyone’s', await b.ev(`isMyShow('Shared Show') && multiProfile()`));
+    await b.ev(`localStorage.removeItem('tv_lib_whose'); localStorage.removeItem('tv_profile'); delete window.__fake['/api/shows']; true`);
+  },
+
   async tvalerts(b, t) {
     await b.send('Page.navigate', { url: `${BASE}/tv#/` });
     await b.waitFor(`typeof showHome === 'function' && !!document.querySelector('.shelf, .empty')`, 30000);

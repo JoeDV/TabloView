@@ -200,6 +200,44 @@ def init_db():
             )
         """)
 
+        # Household profiles (app/profiles.py): the first one's watching is the Tablo's own; the others'
+        # watched marks and resume points are kept here, and each one's deleted recordings
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS profiles (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                colour TEXT,
+                created_at TEXT
+            )
+        """)
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS profile_state (
+                profile_id INTEGER NOT NULL,
+                episode_id TEXT NOT NULL,
+                position INTEGER DEFAULT 0,
+                watched INTEGER DEFAULT 0,
+                updated_at TEXT,
+                PRIMARY KEY (profile_id, episode_id)
+            )
+        """)
+        # Who set each show to record (its library id, from the title): My shows
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS profile_shows (
+                profile_id INTEGER NOT NULL,
+                show_id TEXT NOT NULL,
+                added_at TEXT,
+                PRIMARY KEY (profile_id, show_id)
+            )
+        """)
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS profile_hidden (
+                profile_id INTEGER NOT NULL,
+                episode_id TEXT NOT NULL,
+                hidden_at TEXT,
+                PRIMARY KEY (profile_id, episode_id)
+            )
+        """)
+
         # Signal dropouts found in recordings the Tablo flagged as not clean (app/dropouts.py)
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS dropouts (
@@ -915,7 +953,10 @@ def delete_episode(episode_id: str) -> Optional[str]:
         if not row:
             return None
         show_id = row["show_id"]
+        ids = [r[0] for r in conn.execute("SELECT id FROM episodes WHERE id = ? OR path = ?", (episode_id, episode_id))]
         conn.execute("DELETE FROM episodes WHERE id = ? OR path = ?", (episode_id, episode_id))
+        from .profiles import forget
+        forget(ids, conn)
         conn.commit()
         recalculate_show_stats(show_id)
         return show_id
@@ -956,6 +997,9 @@ def prune_obsolete_shows_and_episodes(valid_show_ids: List[str], valid_ep_ids: L
         conn.execute(f"DELETE FROM shows WHERE id NOT IN ({placeholders_s})", valid_show_ids)
         placeholders_e = ",".join("?" * len(valid_ep_ids)) or "''"
         conn.execute(f"DELETE FROM episodes WHERE id NOT IN ({placeholders_e})", valid_ep_ids)
+        # Profiles' watching of recordings gone from the Tablo
+        conn.execute("DELETE FROM profile_state WHERE episode_id NOT IN (SELECT id FROM episodes)")
+        conn.execute("DELETE FROM profile_hidden WHERE episode_id NOT IN (SELECT id FROM episodes)")
         conn.commit()
 
 

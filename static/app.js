@@ -251,7 +251,7 @@ const state = {
   status: null,
   shows: null,
   guideCache: new Map(),
-  library: { q: '', sort: store('tv_lib_sort', 'recent'), filter: 'all', layout: store('tv_lib_layout', 'wide') },
+  library: { q: '', sort: store('tv_lib_sort', 'recent'), filter: 'all', layout: store('tv_lib_layout', 'wide'), whose: store('tv_lib_whose', 'mine') },
   guide: { q: '', highlight: '', category: 'all', sport: '', rule: '', sort: 'primetime', items: [], offset: 0, hasMore: false, highlights: {} },
   // The Guide's Streaming tab
   fast: { q: '', category: 'all', recordable: false, data: null },
@@ -688,7 +688,7 @@ function showCard(s) {
       </div>
       <div class="media-meta">
         <div class="media-title">${esc(s.title)}</div>
-        <div class="media-sub">${plural(s.episode_count, 'episode')} · ${esc(fmt.dayLabel(s.latest_recording_date))}</div>
+        <div class="media-sub">${plural(s.episode_count, 'episode')} · ${esc(fmt.dayLabel(s.latest_recording_date))}${multiProfile() && s.mine === false ? ` · ${esc(s.owners.join(', '))}’s` : ''}</div>
       </div>
     </div>`;
 }
@@ -1062,6 +1062,7 @@ async function customizeHome() {
 PAGES.home = async (r, token) => {
   paint(`<div class="page"><div class="page-head"><div><h1 class="page-title">Home</h1><div class="page-sub">&nbsp;</div></div></div>${skeletonGrid(5)}</div>`);
 
+  if (multiProfile()) await loadMyShows();
   const [shows, sched, prem, prime, progress, upcomingRes, , back, settings, alertsRes] = await Promise.allSettled([
     loadShows(),
     loadScheduled(),
@@ -1078,7 +1079,7 @@ PAGES.home = async (r, token) => {
   state.inProgress = progress.value || [];
   const homeConflicts = (upcomingRes.value && upcomingRes.value.conflicts) || [];
 
-  const showList = shows.value || [];
+  const showList = (shows.value || []).filter(s => !onlyMine() || s.mine !== false);
   const schedList = sched.value || [];
   const totalEps = showList.reduce((n, s) => n + (s.episode_count || 0), 0);
   const unwatched = showList.reduce((n, s) => n + (s.unwatched_count || 0), 0);
@@ -1134,7 +1135,7 @@ PAGES.home = async (r, token) => {
   // which may be a rerun it won't record)
   const horizon = Date.now() + 48 * 3600 * 1000;
   const upcoming = (upcomingRes.value && upcomingRes.value.recordings) || [];
-  const upNext = upcoming.filter(a => new Date(a.air_datetime).getTime() < horizon).slice(0, 8);
+  const upNext = upcoming.filter(a => new Date(a.air_datetime).getTime() < horizon && (!onlyMine() || isMyShow(a.show_title))).slice(0, 8);
   if (upNext.length && shown('soon')) {
     blocks.soon = (section({
       title: 'Recording soon',
@@ -1230,6 +1231,10 @@ PAGES.library = async (r, token) => {
     </div>
     <div class="toolbar">
       <div class="input-search">${icon('search', 15)}<input class="input" data-input="library-q" placeholder="Filter recordings" value="${esc(L.q)}"></div>
+      ${multiProfile() ? `<div class="segmented" title="My shows: the ones you set to record or watch, and the ones nobody set to record with profiles">
+        <button data-action="library-whose" data-value="mine" class="${L.whose !== 'all' ? 'active' : ''}">My shows</button>
+        <button data-action="library-whose" data-value="all" class="${L.whose === 'all' ? 'active' : ''}">All shows</button>
+      </div>` : ''}
       <div class="segmented">
         <button data-action="library-filter" data-value="all" class="${L.filter === 'all' ? 'active' : ''}">All</button>
         <button data-action="library-filter" data-value="unwatched" class="${L.filter === 'unwatched' ? 'active' : ''}">Unwatched</button>
@@ -1249,7 +1254,7 @@ PAGES.library = async (r, token) => {
     <div id="libGrid">${skeletonGrid(8)}</div>
   </div>`);
 
-  await loadShows();
+  await Promise.all([loadShows(), multiProfile() ? loadMyShows() : null]);
   if (stale(token)) return;
   renderLibraryGrid();
 };
@@ -1258,7 +1263,8 @@ function renderLibraryGrid() {
   const L = state.library;
   const grid = $('#libGrid');
   if (!grid || !state.shows) return;
-  let items = state.shows.slice();
+  const base = onlyMine() ? state.shows.filter(s => s.mine !== false) : state.shows;
+  let items = base.slice();
   const q = L.q.trim().toLowerCase();
   if (q) items = items.filter(s => s.title.toLowerCase().includes(q));
   if (L.filter === 'unwatched') items = items.filter(s => s.unwatched_count > 0);
@@ -1270,9 +1276,13 @@ function renderLibraryGrid() {
   }[L.sort];
   items.sort(by);
 
-  const totalEps = state.shows.reduce((n, s) => n + s.episode_count, 0);
-  $('#libSub').textContent = `${plural(state.shows.length, 'show')} · ${plural(totalEps, 'recording')}`;
+  const totalEps = base.reduce((n, s) => n + s.episode_count, 0);
+  $('#libSub').textContent = `${plural(base.length, 'show')} · ${plural(totalEps, 'recording')}${onlyMine() && base.length < state.shows.length ? ` · ${plural(state.shows.length - base.length, 'other show')} in All shows` : ''}`;
 
+  if (!items.length && onlyMine() && !base.length && state.shows.length) {
+    grid.innerHTML = emptyState('None of your shows yet', 'Shows you set to record, or watch, show up here. Everything recorded is under All shows: open one and choose Add to My shows.');
+    return;
+  }
   if (!items.length) {
     grid.innerHTML = state.shows.length
       ? emptyState('Nothing matches', q ? `No recordings match “${L.q}”.` : 'No shows with unwatched episodes.')
@@ -1348,8 +1358,10 @@ function renderShowPage() {
       </div>
       ${eps.length ? eps.map(episodeRow).join('') : emptyState('No episodes left', 'Everything from this show has been deleted.', '<a class="btn" href="#/library">Back to library</a>')}
     </div>
+    <div id="hiddenByMe"></div>
     <div style="height:60px"></div>`);
   updateBulkBar();
+  showHiddenByMe(state.show.id);
 }
 
 // The header of a show's page, the same in the Library (where = 'library') and on a series' page
@@ -1371,13 +1383,16 @@ function showHero({ s, eps, g, where }) {
     const nextLabel = nextEp && nextEp.status !== 'Watched' && (nextEp.position || 0) > 30 ? 'Resume' : (unwatched.length ? 'Play next' : 'Play');
     const network = (eps.find(e => e.network) || {}).network;
     kicker = `<span class="tag">Recorded series</span>${network ? `<span class="tag">${esc(network)}</span>` : ''}`;
-    stats = `${plural(eps.length, 'episode')} · ${unwatched.length} unwatched${totalSec ? ` · ${fmt.dur(totalSec)} total` : ''}`;
+    stats = `${plural(eps.length, 'episode')} · ${unwatched.length} unwatched${totalSec ? ` · ${fmt.dur(totalSec)} total` : ''}${multiProfile() && (s.owners || []).length ? ` · ${esc(ownersText(s.owners))}` : ''}`;
     actions = `
       ${nextEp ? `<button class="btn btn-primary btn-lg" data-action="play-ep" data-id="${esc(nextEp.id)}" ${nextLabel === 'Resume' ? 'data-mode="resume"' : ''}>${icon('play', 16)}${nextLabel}: ${esc(fmt.se(nextEp.season_number, nextEp.episode_number) || episodeTitle(nextEp))}</button>` : ''}
       ${unwatched.length
         ? `<button class="btn btn-lg" data-action="mark-show-watched" data-value="true">${icon('check', 16)}Mark all watched</button>`
         : (eps.length ? `<button class="btn btn-lg" data-action="mark-show-watched" data-value="false">${icon('x', 16)}Mark all unwatched</button>` : '')}
-      ${watchedCount ? `<button class="btn btn-lg btn-danger" data-action="delete-watched">${icon('trash', 16)}Delete ${watchedCount} watched</button>` : ''}`;
+      ${watchedCount ? `<button class="btn btn-lg btn-danger" data-action="delete-watched">${icon('trash', 16)}Delete ${watchedCount} watched</button>` : ''}
+      ${multiProfile() && (s.owners || []).length ? (s.mine === false
+        ? `<button class="btn btn-lg" data-action="my-show" data-id="${esc(s.id)}" data-value="1" title="You watch it too: it shows in your Library, and the Tablo keeps its recordings until you’ve watched them">${icon('star', 16)}Add to My shows</button>`
+        : (s.owners.includes(profileState.current.name) ? `<button class="btn btn-lg" data-action="my-show" data-id="${esc(s.id)}" data-value="" title="Take it off your shows. It stays yours while you’ve watched or started any of it">${icon('check', 16)}In My shows</button>` : '')) : ''}`;
     rules = showRules(s, eps);
   } else {
     const cat = { series: 'TV series', movies: 'Movie', sports: 'Sports' }[g.category] || 'TV series';
@@ -2108,18 +2123,19 @@ function updateBulkBar() {
 
 async function deleteEpisode(id) {
   const ep = state.episodes.find(e => e.id === id);
-  const ok = await confirmDialog({
+  const name = `“${ep ? episodeTitle(ep) : 'This episode'}”`;
+  const prot = ep && ep.protected ? ' It’s protected on your Tablo, so it would otherwise be kept.' : '';
+  const how = await askDelete({
     title: ep && ep.protected ? 'Delete this protected recording?' : 'Delete this recording?',
-    text: `“${ep ? episodeTitle(ep) : 'This episode'}” will be permanently removed from your Tablo.${ep && ep.protected ? ' It’s protected on your Tablo, so it would otherwise be kept.' : ''}`,
-    confirm: 'Delete', danger: true,
+    single: `${name} will be permanently removed from your Tablo.${prot}`, subject: name, extra: prot,
   });
-  if (!ok) return;
+  if (!how) return;
   try {
-    const res = await api(`/api/episodes/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    const res = await api(`/api/episodes/${encodeURIComponent(id)}${how === 'everyone' ? '?everyone=true' : ''}`, { method: 'DELETE' });
     state.episodes = state.episodes.filter(e => e.id !== id);
     state.selected.delete(id);
     if (res.show) mergeShow(res.show);
-    toast('Recording deleted', 'success');
+    deletedToast(res, 1, 'recording', id);
     afterEpisodeChange();
   } catch (err) {
     toast(`Delete failed: ${err.message}`, 'error');
@@ -2130,18 +2146,18 @@ async function bulkDelete() {
   const ids = Array.from(state.selected);
   if (!ids.length) return;
   const prot = state.episodes.filter(e => state.selected.has(e.id) && e.protected).length;
-  const ok = await confirmDialog({
+  const protNote = prot ? ` ${prot === 1 ? 'One of them is' : `${prot} of them are`} protected on your Tablo.` : '';
+  const how = await askDelete({
     title: `Delete ${plural(ids.length, 'recording')}?`,
-    text: `They will be permanently removed from your Tablo.${prot ? ` ${prot === 1 ? 'One of them is' : `${prot} of them are`} protected on your Tablo.` : ''}`,
-    confirm: 'Delete', danger: true,
+    single: `They will be permanently removed from your Tablo.${protNote}`, subject: plural(ids.length, 'recording'), them: true, extra: protNote,
   });
-  if (!ok) return;
+  if (!how) return;
   try {
-    const res = await api('/api/episodes/bulk_delete', { method: 'POST', body: JSON.stringify({ episode_ids: ids }) });
+    const res = await api('/api/episodes/bulk_delete', { method: 'POST', body: JSON.stringify({ episode_ids: ids, everyone: how === 'everyone' }) });
     const deleted = new Set(res.deleted_ids || []);
     state.episodes = state.episodes.filter(e => !deleted.has(e.id));
     deleted.forEach(id => state.selected.delete(id));
-    toast(`Deleted ${plural(res.deleted_count, 'recording')}`, 'success');
+    deletedToast(res, res.deleted_count, 'recording');
     if (res.errors && res.errors.length) toast(`${res.errors.length} couldn't be deleted: ${res.errors[0]}`, 'error');
     afterEpisodeChange();
   } catch (err) {
@@ -2154,19 +2170,20 @@ async function deleteWatched() {
   const watched = state.episodes.filter(e => e.status === 'Watched' && !e.protected);
   const kept = state.episodes.filter(e => e.status === 'Watched' && e.protected).length;
   if (!watched.length) return;
-  const ok = await confirmDialog({
+  const keptNote = kept ? ` ${plural(kept, 'protected recording')} will be kept.` : '';
+  const how = await askDelete({
     title: `Delete ${plural(watched.length, 'watched episode')}?`,
-    text: `${kept ? 'The' : 'All'} watched episodes of “${state.show.title}” will be permanently removed from your Tablo.${kept ? ` ${plural(kept, 'protected recording')} will be kept.` : ''}`,
-    confirm: 'Delete watched', danger: true,
+    single: `${kept ? 'The' : 'All'} watched episodes of “${state.show.title}” will be permanently removed from your Tablo.${keptNote}`,
+    subject: `The ${plural(watched.length, 'episode')} of “${state.show.title}” you’ve watched`, them: watched.length > 1, extra: keptNote,
   });
-  if (!ok) return;
+  if (!how) return;
   try {
-    const res = await api(`/api/shows/delete_watched?show_id=${encodeURIComponent(state.show.id)}`, { method: 'POST' });
+    const res = await api(`/api/shows/delete_watched?show_id=${encodeURIComponent(state.show.id)}${how === 'everyone' ? '&everyone=true' : ''}`, { method: 'POST' });
     const deleted = new Set(res.deleted_ids || []);
     state.episodes = state.episodes.filter(e => !deleted.has(e.id));
     deleted.forEach(id => state.selected.delete(id));
     if (res.show) mergeShow(res.show);
-    toast(`Deleted ${plural(res.deleted_count, 'watched episode')}`, 'success');
+    deletedToast(res, res.deleted_count, 'watched episode');
     if (res.errors && res.errors.length) toast(`${res.errors.length} couldn't be deleted: ${res.errors[0]}`, 'error');
     afterEpisodeChange();
   } catch (err) {
@@ -2727,6 +2744,7 @@ async function syncGuide() {
 // Scheduled
 // ---------------------------------------------------------------------------
 PAGES.scheduled = async (r, token) => {
+  if (multiProfile()) await loadMyShows();  // who set each series to record (shown on its row)
   const S = state.scheduled;
   const upcomingView = r.query.get('view') === 'upcoming';
   const tab = (href, label, active, id) => `<a href="${href}" class="${active ? 'active' : ''}" style="display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 12px;border-radius:7px;font-weight:500;font-size:13px">${label}<span class="count" id="${id}"></span></a>`;
@@ -2990,7 +3008,7 @@ function scheduledRow(g) {
   return `
     <div class="list-row sched-row clickable" data-action="open-series" data-path="${esc(g.path)}">
       ${imgUrl(g.cover_url || g.backdrop_url) ? `<img class="thumb" src="${esc(imgUrl(g.cover_url || g.backdrop_url))}" alt="" loading="lazy">` : '<div class="thumb"></div>'}
-      <div style="min-width:0"><div class="row-title">${esc(g.title)}</div><div class="row-sub">${esc(genres)}</div></div>
+      <div style="min-width:0"><div class="row-title">${esc(g.title)}</div><div class="row-sub">${esc(multiProfile() && showOwners(g.title).length ? ownersText(showOwners(g.title)) : genres)}</div></div>
       <div class="sched-col-next" style="min-width:0">
         ${n ? `<div class="row-title" style="font-weight:500">${esc(fmt.when(n.datetime))}</div><div class="row-sub">${esc(n.title || '')}</div>` : '<span class="dim">Waiting for new episodes</span>'}
       </div>
@@ -4024,7 +4042,7 @@ PAGES.antenna = async (r, token) => {
 // topics in a list on the left (with a search), one topic at a time on the right
 const HELP_ICONS = {
   'help-start': 'home', 'help-pages': 'layout', 'help-watching': 'play', 'help-live': 'live', 'help-recording': 'calendar',
-  'help-watchlist': 'queue', 'help-commercials': 'forward', 'help-tv': 'tv', 'help-exports': 'download',
+  'help-watchlist': 'queue', 'help-profiles': 'star', 'help-commercials': 'forward', 'help-tv': 'tv', 'help-exports': 'download',
   'help-settings': 'settings', 'help-faq': 'help', 'help-about': 'info',
 };
 let helpGuide = null;  // the guide's sections, read once per visit to Help
@@ -4063,7 +4081,7 @@ PAGES.help = async (r, token) => {
       <div class="list"><div class="loading-line"><span class="spinner"></span>Loading…</div></div></div>`);
     let html;
     try {
-      const res = await fetch('/static/help.html?v=48');
+      const res = await fetch('/static/help.html?v=49');
       if (!res.ok) throw new Error(res.status);
       html = await res.text();
     } catch (err) { if (!stale(token)) view().querySelector('.list').outerHTML = errorState(err); return; }
@@ -4412,7 +4430,7 @@ PAGES.settings = async (r, token) => {
     setRow('Nothing to show yet', 'This fills in as your Tablo records.'));
 
   const SECTIONS = {
-    general: ['General', 'Your Tablo, keeping the library up to date, and how TabloView looks.', tablo + library + streamingCard + appearance],
+    general: ['General', 'Your Tablo, keeping the library up to date, and how TabloView looks.', tablo + library + profilesCard() + streamingCard + appearance],
     playback: ['Playback', 'Picture and what happens as you watch.', picture + watching],
     commercials: ['Commercials & dropouts', 'Finding and skipping commercial breaks, and parts a weak signal broke up.', skipping + finding],
     live: ['Live TV', 'Channels beyond your Tablo’s, and your Tablo’s in other apps.', more + tunerCard],
@@ -4769,15 +4787,16 @@ function spaceByShowPanel(data, usedGb) {
 
 async function deleteWatchedForShow(el) {
   const { id, title, count, kept, size } = el.dataset;
-  const ok = await confirmDialog({
+  const keptNote = Number(kept) ? ` ${plural(Number(kept), 'protected recording')} will be kept.` : '';
+  const how = await askDelete({
     title: `Delete ${plural(Number(count), 'watched episode')}?`,
-    text: `The watched episodes of “${title}” (about ${size}) will be permanently removed from your Tablo.${Number(kept) ? ` ${plural(Number(kept), 'protected recording')} will be kept.` : ''}`,
-    confirm: 'Delete watched', danger: true,
+    single: `The watched episodes of “${title}” (about ${size}) will be permanently removed from your Tablo.${keptNote}`,
+    subject: `The episodes of “${title}” you’ve watched`, them: true, extra: keptNote,
   });
-  if (!ok) return;
+  if (!how) return;
   try {
-    const res = await api(`/api/shows/delete_watched?show_id=${encodeURIComponent(id)}`, { method: 'POST' });
-    toast(`Deleted ${plural(res.deleted_count, 'watched episode')}`, 'success');
+    const res = await api(`/api/shows/delete_watched?show_id=${encodeURIComponent(id)}${how === 'everyone' ? '&everyone=true' : ''}`, { method: 'POST' });
+    deletedToast(res, res.deleted_count, 'watched episode');
     if (res.errors && res.errors.length) toast(`${res.errors.length} couldn't be deleted: ${res.errors[0]}`, 'error');
     state.shows = null;
     route();
@@ -5571,7 +5590,7 @@ const player = {
           state.episodes = state.episodes.filter(e => e.id !== ep.id);
           state.shows = null;
           loadStorage();
-          toast(`Deleted ${name} from your Tablo`, 'success');
+          toast(res.hidden ? `Deleted ${name} for you` : `Deleted ${name} from your Tablo`, 'success');
         } else if (res.protected && state.run && state.run.deleteAfter) {
           toast(`Kept ${name}: it's protected on your Tablo`);
         } else if (res.error) {
@@ -6892,6 +6911,13 @@ const ACTIONS = {
   'watch-live': el => watchLiveChecked(el.dataset.id, el.dataset.name, el.dataset.kind),
 
   'modal-ok': () => closeModal(true),
+  'switch-profile': () => switchProfile(),
+  'profile-add': () => addProfile(),
+  'profile-rename': el => renameProfile(el.dataset.id),
+  'profile-remove': el => removeProfile(el.dataset.id),
+  'profile-unhide': el => unhideRecording(el.dataset.id),
+  'my-show': el => setMyShow(el.dataset.id, !!el.dataset.value),
+  'library-whose': el => { state.library.whose = el.dataset.value; save('tv_lib_whose', el.dataset.value); $$('[data-action="library-whose"]').forEach(b => b.classList.toggle('active', b === el)); renderLibraryGrid(); },
   'home-customize': () => customizeHome(),
   'modal-choice': el => closeModal(el.dataset.value),
   'modal-value': el => closeModal(el.dataset.value),
@@ -7717,12 +7743,232 @@ function wireEvents() {
 // ---------------------------------------------------------------------------
 // Boot
 // ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// Profiles (app/profiles.py): each person's own watched marks, places to resume and deleted
+// recordings. With two or more, this browser asks who's watching once and remembers; every request
+// says who (X-Profile). With fewer, nothing changes
+// ---------------------------------------------------------------------------
+const profileState = { list: [], max: 6, current: null, shows: { owners: {}, mine: [] } };
+const multiProfile = () => profileState.list.length > 1;
+// My shows: who set each show to record (by the library's show id, made from the title as the server
+// makes it), and this person's. A show nobody set to record with profiles is everyone's
+const showKey = t => String(t || '').toLowerCase().replace(/[^\p{L}\p{N}_\s-]/gu, '').trim().replace(/[-\s]+/g, '-');
+const showOwners = title => profileState.shows.owners[showKey(title)] || [];
+const isMyShow = title => !multiProfile() || !showOwners(title).length || profileState.shows.mine.includes(showKey(title));
+// The Library, Home and Recording soon show only this person's shows (Library → My shows), or all
+const onlyMine = () => multiProfile() && state.library.whose !== 'all';
+const loadMyShows = () => api('/api/profiles/shows').then(r => { if (r && r.owners) profileState.shows = r; }).catch(() => {});
+const profileBadge = (p, size = '') =>
+  `<span class="profile-badge${size ? ` ${size}` : ''}" style="background:${esc(p.colour || '#5b8cff')}">${esc((p.name || '?').trim().charAt(0).toUpperCase())}</span>`;
+
+function useProfile(p) {
+  profileState.current = p;
+  if (p) { API_HEADERS['X-Profile'] = String(p.id); save('tv_profile', String(p.id)); }
+  else delete API_HEADERS['X-Profile'];
+  const chip = $('#profileChip');
+  if (chip) {
+    chip.classList.toggle('hidden', !p);
+    chip.innerHTML = p ? `${profileBadge(p)}<span>${esc(p.name)}</span>${icon('down', 14)}` : '';
+  }
+}
+
+async function loadProfiles() {
+  try {
+    const r = await api('/api/profiles');
+    profileState.list = r.profiles || [];
+    profileState.max = r.max || 6;
+  } catch { profileState.list = []; }
+  if (!multiProfile()) { useProfile(null); return; }
+  const saved = profileState.list.find(p => String(p.id) === store('tv_profile', ''));
+  useProfile(saved || await pickProfile(false) || profileState.list[0]);
+  await loadMyShows();
+}
+
+// A show someone else set to record: add it to this person's shows (they watch it too: the
+// Tablo then keeps its recordings for them as well), or take it off
+async function setMyShow(id, mine) {
+  try {
+    profileState.shows = await api('/api/profiles/shows', { method: 'POST', body: JSON.stringify({ show_id: id, mine }) });
+    state.shows = null;
+    toast(mine ? 'Added to your shows' : 'Taken off your shows', 'success');
+    route();
+  } catch (err) { toast(err.message, 'error'); }
+}
+
+const ownersText = owners => owners.length ? `Set to record by ${owners.join(' and ')}` : '';
+
+// "Who's watching?": the whole window, one big button per person
+function pickProfile(cancelable = true) {
+  return new Promise(resolve => {
+    const el = document.createElement('div');
+    el.className = 'pin-screen profile-screen';
+    el.innerHTML = `<div class="profile-pick">
+        <h2>Who’s watching?</h2>
+        <div class="profile-choices">${profileState.list.map(p => `
+          <button class="profile-choice" data-id="${p.id}">${profileBadge(p, 'lg')}<span>${esc(p.name)}</span></button>`).join('')}</div>
+        <p>Each person has their own watched marks, places to resume and deleted recordings. Switch any time with the name at the top of the menu.</p>
+        ${cancelable ? '<button class="btn" data-id="">Cancel</button>' : ''}
+      </div>`;
+    el.addEventListener('click', e => {
+      const b = e.target.closest('[data-id]');
+      if (!b) return;
+      el.remove();
+      resolve(profileState.list.find(p => String(p.id) === b.dataset.id) || null);
+    });
+    (document.fullscreenElement || document.body).appendChild(el);
+    const mine = el.querySelector(`.profile-choice[data-id="${profileState.current ? profileState.current.id : ''}"]`) || el.querySelector('.profile-choice');
+    mine && mine.focus();
+  });
+}
+
+async function switchProfile() {
+  const p = await pickProfile(true);
+  if (!p || (profileState.current && p.id === profileState.current.id)) return;
+  useProfile(p);
+  location.reload();  // every page and count as this person sees them
+}
+
+// A name typed into a dialog (null if cancelled)
+async function askName(title, text, value = '', label = 'Save') {
+  let field;
+  const ok = await openModal(`
+    <div class="dialog-body">
+      <div class="dialog-title">${esc(title)}</div>
+      ${text ? `<div class="dialog-text">${esc(text)}</div>` : ''}
+      <input class="input" id="nameInput" maxlength="20" value="${esc(value)}" autocomplete="off" style="margin-top:12px;width:100%">
+    </div>
+    <div class="dialog-foot">
+      <button class="btn" data-action="modal-cancel">Cancel</button>
+      <button class="btn btn-primary" data-action="modal-ok">${esc(label)}</button>
+    </div>`, { onReady: el => {
+    field = el.querySelector('#nameInput');
+    field.focus();
+    field.select();
+    field.addEventListener('keydown', e => { if (e.key === 'Enter' && field.value.trim()) closeModal(true); });
+  } });
+  return ok && field.value.trim() ? field.value.trim() : null;
+}
+
+// After adding or removing one: this browser keeps its person if still there, else the first
+async function profilesChanged(r) {
+  const was = multiProfile();
+  profileState.list = r.profiles || [];
+  const still = profileState.current && profileState.list.find(p => p.id === profileState.current.id);
+  useProfile(multiProfile() ? (still || profileState.list[0]) : null);
+  if (was !== multiProfile() || !still) location.reload();
+  else route();
+}
+
+async function addProfile() {
+  let first = null;
+  if (!profileState.list.length) {
+    first = await askName('Your name first', 'What’s been watched so far, here and in Tablo’s own apps, stays yours. Then add the other person.', '', 'Next');
+    if (!first) return;
+  }
+  const name = await askName('Add a profile', 'Their own watched marks and places to resume start fresh.', '', 'Add');
+  if (!name) return;
+  try {
+    await profilesChanged(await api('/api/profiles', { method: 'POST', body: JSON.stringify({ name, first_name: first }) }));
+    toast(`${name} added`, 'success');
+  } catch (err) { toast(err.message, 'error'); }
+}
+
+async function renameProfile(id) {
+  const p = profileState.list.find(x => String(x.id) === String(id));
+  const name = p && await askName('Rename', '', p.name);
+  if (!name) return;
+  try { await profilesChanged(await api(`/api/profiles/${p.id}/rename`, { method: 'POST', body: JSON.stringify({ name }) })); }
+  catch (err) { toast(err.message, 'error'); }
+}
+
+async function removeProfile(id) {
+  const p = profileState.list.find(x => String(x.id) === String(id));
+  if (!p) return;
+  const last = profileState.list.length === 2;
+  const ok = await confirmDialog({
+    title: `Remove ${p.name}?`,
+    text: `What ${p.name} watched and where they stopped is forgotten. Recordings only they had deleted are deleted from your Tablo the next time someone deletes them.${last ? ' With one profile left, TabloView goes back to no profiles: no “Who’s watching?”, and Delete deletes from the Tablo straight away.' : ''}`,
+    confirm: 'Remove', danger: true,
+  });
+  if (!ok) return;
+  try { await profilesChanged(await api(`/api/profiles/${p.id}`, { method: 'DELETE' })); }
+  catch (err) { toast(err.message, 'error'); }
+}
+
+function profilesCard() {
+  const list = profileState.list;
+  const rows = list.map(p => setRow(`<span class="profile-row">${profileBadge(p)}${esc(p.name)}${profileState.current && p.id === profileState.current.id ? ' <span class="dim">(this browser)</span>' : ''}</span>`,
+    p.main ? 'What it watches is also saved on your Tablo, so Tablo’s own apps see it.' : 'What it watches is kept in TabloView.',
+    `<button class="btn btn-sm" data-action="profile-rename" data-id="${p.id}">Rename</button>${p.main ? '' : ` <button class="btn btn-sm" data-action="profile-remove" data-id="${p.id}">Remove</button>`}`)).join('');
+  return setCard('Profiles', 'For a household: each person has their own watched marks, places to resume and deleted recordings. Settings, recordings and the Watch list are shared.', `
+    ${rows}
+    ${setRow(list.length ? 'Add a profile' : 'Add profiles',
+      list.length >= profileState.max ? `There can be ${profileState.max} at most.`
+        : (list.length ? 'Up to six people.' : 'Starts with your name, then the other person’s. Each browser and TV then asks who’s watching, once.'),
+      `<button class="btn btn-sm" data-action="profile-add" ${list.length >= profileState.max ? 'disabled' : ''}>${icon('plus', 15)}Add</button>`)}
+    ${list.length ? setNote('Shows are recorded once for everyone. Whoever sets a show to record has it in My shows; to watch someone else’s, choose Add to My shows on its page. Deleting a recording deletes it for you: your Tablo keeps it until everyone with that show in My shows has watched it or deleted it too. “Delete for everyone” deletes it at once.') : ''}`);
+}
+
+// Delete: with profiles, for this person (the Tablo keeps it for the others) or for everyone.
+// Returns 'me', 'everyone' or false. single: the words without profiles, as before
+function askDelete({ title, single, subject, them = false, extra = '' }) {
+  if (!multiProfile()) return confirmDialog({ title, text: single, confirm: 'Delete', danger: true }).then(ok => (ok ? 'everyone' : false));
+  const it = them ? 'them' : 'it';
+  return openModal(`
+    <div class="dialog-body">
+      <div class="dialog-title">${esc(title)}</div>
+      <div class="dialog-text">${esc(`${subject} ${them ? 'are' : 'is'} deleted for you (${profileState.current.name}). Your Tablo keeps ${it} until everyone who watches the show has watched ${it} or deleted ${it} too.${extra}`)}</div>
+    </div>
+    <div class="dialog-foot">
+      <button class="btn" data-action="modal-cancel">Cancel</button>
+      <button class="btn btn-danger" data-action="modal-choice" data-value="everyone">Delete for everyone</button>
+      <button class="btn btn-primary" data-action="modal-choice" data-value="me" data-autofocus>Delete for me</button>
+    </div>`);
+}
+
+// What a delete did: gone from the Tablo, or only hidden for this person (with Undo for one)
+function deletedToast(res, n, word = 'recording', undoId = null) {
+  const hidden = (res.hidden_ids || (res.hidden ? [res.deleted_id] : [])).length;
+  if (!hidden) { toast(n === 1 ? `${word[0].toUpperCase()}${word.slice(1)} deleted` : `Deleted ${plural(n, word)}`, 'success'); return; }
+  const who = (res.waiting_on || []).join(' and ');
+  const msg = `${n === 1 ? 'Deleted for you' : `Deleted ${plural(n, word)} for you`}.${who ? ` Kept on the Tablo for ${who}.` : ''}`;
+  if (undoId) actionToast(msg, 'Undo', () => unhideRecording(undoId));
+  else toast(msg, 'success', 6000);
+}
+
+async function unhideRecording(id) {
+  try {
+    await api('/api/profiles/unhide', { method: 'POST', body: JSON.stringify({ episode_id: id }) });
+    state.shows = null;
+    route();
+  } catch (err) { toast(err.message, 'error'); }
+}
+
+// A show's page, with profiles: this person's deleted recordings the Tablo still has, and who for
+async function showHiddenByMe(showId) {
+  const slot = $('#hiddenByMe');
+  if (!slot || !multiProfile()) return;
+  let eps = [];
+  try { eps = (await api(`/api/profiles/hidden?show_id=${encodeURIComponent(showId)}`)).episodes || []; } catch { return; }
+  if (!eps.length || !$('#hiddenByMe')) return;
+  slot.innerHTML = `
+    <div class="hidden-by-me">
+      <div class="section-title">Deleted by you, still on the Tablo <span class="dim">(${eps.length})</span></div>
+      ${eps.map(e => `<div class="hidden-row">
+          <span>${esc(fmt.se(e.season_number, e.episode_number) ? `${fmt.se(e.season_number, e.episode_number)} · ` : '')}${esc(e.title || fmt.day(e.air_date))}</span>
+          <span class="dim">${e.waiting_on.length ? `Waiting on ${esc(e.waiting_on.join(' and '))}` : 'Deleted from the Tablo next time anyone deletes it'}</span>
+          <button class="btn btn-sm" data-action="profile-unhide" data-id="${esc(e.id)}">Bring back</button>
+        </div>`).join('')}
+    </div>`;
+}
+
 async function init() {
   // This browser chose TV view (Settings → Appearance, or by opening /tv): go straight there
   if (store('tv_view', 'pc') === 'tv') { location.replace('/tv'); return; }
   hydrateIcons();
   wireEvents();
   await loadStatus();
+  await loadProfiles();
   api('/api/settings').then(s => { state.stopAfterSearch = s.stop_after_search !== false; }).catch(() => {});
   // Opened without a page in the address (the tray, a bookmark to the site): the chosen start page
   const start = store('tv_start_page', 'home');

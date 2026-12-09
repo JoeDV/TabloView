@@ -15,6 +15,7 @@ from ..database import (
     set_watch_list,
 )
 from .episodes import delete_single_episode
+from .. import profiles
 
 router = APIRouter(prefix="/api/watchlist", tags=["watchlist"])
 
@@ -29,7 +30,8 @@ class Finished(BaseModel):
 
 @router.get("")
 async def watch_list():
-    episodes = get_watch_list()
+    # One list for the household; each profile sees its own watching, without what it deleted
+    episodes = profiles.episodes(get_watch_list())
     return {"count": len(episodes), "episodes": episodes}
 
 
@@ -42,7 +44,9 @@ async def add(req: EpisodeIds):
 @router.put("")
 async def reorder(req: EpisodeIds):
     """The whole list in its new order (moving one, removing some)."""
-    set_watch_list(req.episode_ids)
+    # Kept: what's on it that this profile deleted (it never saw those)
+    shown = {e["id"] for e in profiles.episodes(get_watch_list())}
+    set_watch_list(req.episode_ids + [e["id"] for e in get_watch_list() if e["id"] not in shown])
     return {"count": len(get_watch_list())}
 
 
@@ -66,4 +70,5 @@ async def finished(episode_id: str, req: Finished):
         res = await delete_single_episode(episode_id)
     except HTTPException as e:
         return {"deleted": False, "protected": False, "error": e.detail}
-    return {"deleted": True, "protected": False, "show": res.get("show")}
+    # hidden: with profiles, deleted only for this person (the Tablo keeps it for the others)
+    return {"deleted": True, "hidden": bool(res.get("hidden")), "protected": False, "show": res.get("show")}

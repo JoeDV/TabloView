@@ -16,7 +16,7 @@ from fastapi.responses import FileResponse, HTMLResponse, Response, JSONResponse
 from .config import (
     APP_NAME, APP_VERSION, BASE_DIR, RESOURCE_DIR, STATIC_DIR, TRANSCODE_DIR, DOWNLOADS_DIR, IMAGE_CACHE_DIR, HOST, PORT,
 )
-from . import autoexport, background, commercials, container, dropouts, encoders, export_pace, lanauth, netcheck, redact, streaming, whatsnew
+from . import autoexport, background, commercials, container, dropouts, encoders, export_pace, lanauth, netcheck, profiles, redact, streaming, whatsnew
 from .settings import exports_dir
 from .database import get_export_jobs, fail_interrupted_exports
 from .database import init_db
@@ -24,7 +24,7 @@ from .tablo_client import tablo_manager
 from .sync_service import sync_service, auto_sync_loop
 from .transcode import transcode_manager
 
-from .routes import auth, shows, episodes, system, debug, guide, live, watchlist
+from .routes import auth, shows, episodes, system, debug, guide, live, watchlist, profiles as profile_routes
 from .routes import streaming as streaming_routes
 from .routes import devcheck, devtools
 from .routes import remote as remote_routes
@@ -180,6 +180,7 @@ def _host_allowed(host_header: str) -> bool:
 @app.middleware("http")
 async def request_guard(request: Request, call_next):
     export_pace.note_port(request.scope.get("server"))  # exports fetch through TabloView's own port
+    profiles.note_request(request.headers.get("x-profile"))  # whose watching (app/profiles.py)
     if not _host_allowed(request.headers.get("host", "")):
         return JSONResponse({"detail": "Host not allowed"}, status_code=403)
     # State-changing calls must carry a custom header. Browsers won't let another website add it
@@ -230,6 +231,7 @@ app.include_router(live.router)
 app.include_router(system.router)
 app.include_router(debug.router)
 app.include_router(watchlist.router)
+app.include_router(profile_routes.router)
 if devtools.ENABLED:  # developer tools (TABLOVIEW_DEV_TOOLS=1): never in the app people use
     app.include_router(devtools.router)
 app.include_router(streaming_routes.router)

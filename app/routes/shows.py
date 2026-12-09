@@ -9,7 +9,6 @@ from ..database import (
     get_shows,
     get_show_by_id,
     get_episodes_by_show,
-    delete_episode,
     recalculate_show_stats,
     set_episode_progress,
     get_commercials,
@@ -17,7 +16,7 @@ from ..database import (
     set_show_keep,
 )
 from ..tablo_client import tablo_manager
-from .. import autoexport, cleanup, commercials, plex
+from .. import autoexport, cleanup, commercials, plex, profiles
 from ..settings import load_settings
 from ..sync_service import slugify_show_title
 
@@ -42,9 +41,9 @@ class CleanupRequest(BaseModel):
 
 
 def _with_rules(show: Optional[dict]) -> Optional[dict]:
-    """Add the show's keep rule (on the Tablo) and cleanup rule (in TabloView)."""
+    """Add the show's keep rule (on the Tablo) and cleanup rule (in TabloView); this profile's counts."""
     if show:
-        show = {**show, "keep": show_keep(show), "cleanup_days": cleanup.rules().get(show["id"]),
+        show = {**profiles.show(dict(show)), "keep": show_keep(show), "cleanup_days": cleanup.rules().get(show["id"]),
                 "find_commercials": show["id"] in commercials.enabled_shows(),
                 "auto_export": show["id"] in autoexport.enabled_shows(),
                 "plex": bool(load_settings().get("plex_server")),
@@ -58,7 +57,7 @@ async def list_shows(
     search: Optional[str] = Query(None, description="Filter show titles as user types"),
     sort: str = Query("recent", description="recent, alphabetical, episodes")
 ):
-    shows = get_shows(category=category, search=search, sort_by=sort)
+    shows = profiles.shows(get_shows(category=category, search=search, sort_by=sort))
     return {
         "count": len(shows),
         "shows": shows
@@ -71,7 +70,7 @@ async def get_show_episodes_query(show_id: str = Query(...)):
     show = get_show_by_id(show_id)
     if not show:
         raise HTTPException(status_code=404, detail="Show not found")
-    episodes = _with_commercials(get_episodes_by_show(show_id))
+    episodes = _with_commercials(profiles.episodes(get_episodes_by_show(show_id)))
     return {
         "show": _with_rules(show),
         "show_id": show_id,
@@ -84,48 +83,42 @@ async def get_show_episodes_query(show_id: str = Query(...)):
 
 
 @router.post("/delete_watched")
-async def delete_watched_query(show_id: str = Query(...)):
-    """Delete all watched episodes for this show, except ones protected on the Tablo."""
-    episodes = get_episodes_by_show(show_id)
+async def delete_watched_query(show_id: str = Query(...), everyone: bool = False):
+    """Delete this show's watched recordings (this profile's watched ones, as delete_single_episode
+    does), except ones protected on the Tablo."""
+    episodes = profiles.episodes(get_episodes_by_show(show_id))
     watched = [ep for ep in episodes if ep.get("status") == "Watched" and not ep.get("protected")]
     kept = sum(1 for ep in episodes if ep.get("status") == "Watched" and ep.get("protected"))
-
-    deleted_ids = []
-    errors = []
-
-    for ep in watched:
-        ep_id = ep["id"]
-        ep_path = ep.get("path")
-        try:
-            if not tablo_manager.is_authenticated:
-                raise RuntimeError("Tablo device is not connected")
-            if not await tablo_manager.delete_airing(ep_path):
-                raise RuntimeError("Tablo refused to delete the recording")
-            delete_episode(ep_id)
-            deleted_ids.append(ep_id)
-        except Exception as e:
-            errors.append(f"{ep.get('title')}: {e}")
-
+    result = await profiles.delete(watched, everyone)
     recalculate_show_stats(show_id)
-    updated_show = get_show_by_id(show_id)
-
+    gone = [ep["id"] for ep in watched if ep["id"] in set(result["deleted_ids"]) | set(result["hidden_ids"])]
     return {
-        "deleted_count": len(deleted_ids),
-        "deleted_ids": deleted_ids,
+        "deleted_count": len(gone),
+        "deleted_ids": gone,
+        "hidden_ids": result["hidden_ids"],
+        "waiting_on": result["waiting_on"],
         "kept_protected": kept,
-        "errors": errors,
-        "show": updated_show
+        "errors": result["errors"],
+        "show": profiles.show(get_show_by_id(show_id))
     }
 
 
 @router.post("/mark_watched")
 async def mark_show_watched(show_id: str = Query(...), watched: bool = Query(True)):
-    """Mark every episode of a show watched (or unwatched) on the Tablo."""
+    """Mark every episode of a show watched (or unwatched): on the Tablo, or this profile's own."""
+    prof = profiles.active()
+    if prof and not prof["main"]:
+        changed = []
+        for ep in profiles.episodes(get_episodes_by_show(show_id), prof):
+            if (ep.get("status") == "Watched") != watched:
+                profiles.set_watched(prof["id"], ep["id"], watched)
+                changed.append(ep["id"])
+        return {"changed_ids": changed, "errors": [], "show": profiles.show(get_show_by_id(show_id), prof)}
     if not tablo_manager.is_authenticated:
         raise HTTPException(status_code=400, detail="Tablo device is not connected")
     body = json.dumps({"watched": True} if watched else {"watched": False, "position": 0})
     changed, errors = [], []
-    for ep in get_episodes_by_show(show_id):
+    for ep in profiles.episodes(get_episodes_by_show(show_id)):
         if (ep.get("status") == "Watched") == watched:
             continue
         try:
@@ -138,7 +131,7 @@ async def mark_show_watched(show_id: str = Query(...), watched: bool = Query(Tru
             changed.append(ep["id"])
         except Exception as e:
             errors.append(f"{ep.get('title')}: {e}")
-    return {"changed_ids": changed, "errors": errors, "show": get_show_by_id(show_id)}
+    return {"changed_ids": changed, "errors": errors, "show": profiles.show(get_show_by_id(show_id))}
 
 
 @router.post("/keep")
@@ -257,7 +250,7 @@ async def get_show(show_id: str):
             show = get_show_by_id("/" + show_id)
     if not show:
         raise HTTPException(status_code=404, detail="Show not found")
-    episodes = get_episodes_by_show(show["id"])
+    episodes = profiles.episodes(get_episodes_by_show(show["id"]))
     return {
         "show": _with_rules(show),
         "episodes": episodes

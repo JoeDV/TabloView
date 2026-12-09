@@ -1229,3 +1229,22 @@ label.set-row-switch:hover { background: rgba(255, 255, 255, 0.015); }
 .alert-add .input { flex: 1; }
 .alert-err { color: var(--rec); font-size: 12.5px; min-height: 16px; margin-top: 6px; }
 .alert-row .alert-act { display: flex; align-items: center; gap: 8px; justify-self: end; }
+
+/* Profiles (app.js: Who's watching?, the sidebar's switcher, Settings → General) */
+.profile-badge { width: 22px; height: 22px; border-radius: 50%; display: inline-grid; place-items: center; color: #fff; font-size: 12px; font-weight: 700; flex-shrink: 0; }
+.profile-badge.lg { width: 96px; height: 96px; font-size: 42px; }
+.profile-chip { display: flex; align-items: center; gap: 8px; margin: -8px 0 12px; padding: 6px 10px; border-radius: 8px; background: var(--surface-2); color: var(--text); font-weight: 600; font-size: 13px; text-align: left; }
+.profile-chip span:not(.profile-badge) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.profile-chip:hover { background: var(--surface-3); }
+.profile-pick { display: flex; flex-direction: column; align-items: center; gap: 20px; text-align: center; max-width: 760px; }
+.profile-pick h2 { font-size: 30px; }
+.profile-pick p { color: var(--text-2); max-width: 460px; }
+.profile-choices { display: flex; flex-wrap: wrap; justify-content: center; gap: 24px; }
+.profile-choice { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 12px; border-radius: 14px; font-size: 16px; font-weight: 600; color: var(--text-2); }
+.profile-choice:hover, .profile-choice:focus-visible { background: var(--surface-2); color: var(--text); outline: none; }
+.profile-choice:hover .profile-badge, .profile-choice:focus-visible .profile-badge { box-shadow: 0 0 0 3px var(--text); }
+.profile-row { display: inline-flex; align-items: center; gap: 8px; }
+.hidden-by-me { margin: 28px 0 0; display: flex; flex-direction: column; gap: 6px; }
+.hidden-by-me .section-title { margin-bottom: 6px; }
+.hidden-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 16px; padding: 8px 12px; border-radius: 8px; background: var(--surface); }
+@media (max-width: 1180px) { .profile-chip span:not(.profile-badge), .profile-chip svg { display: none; } .profile-chip { justify-content: center; } }

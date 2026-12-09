@@ -68,6 +68,10 @@ async def run() -> int:
         watched = get_watched_episodes()
         since = track_watched(watched)
         targets = due(watched, since, rules())
+        # With profiles: only what everyone following the show has watched or deleted (app/profiles.py)
+        from . import profiles
+        if len(profiles.all_profiles()) > 1:
+            targets = [ep for ep in targets if not profiles.not_done(ep)]
         deleted, shows = [], set()
         for ep in targets:
             try:

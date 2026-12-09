@@ -20,7 +20,7 @@ from ..database import (
 )
 from ..tablo_client import tablo_manager
 from ..transcode import transcode_manager
-from .. import background, previews
+from .. import background, previews, profiles
 from ..netcheck import away_from_home
 from .. import lanauth
 
@@ -29,6 +29,7 @@ router = APIRouter(prefix="/api/episodes", tags=["episodes"])
 
 class BulkDeleteRequest(BaseModel):
     episode_ids: List[str]
+    everyone: bool = False  # with profiles: delete from the Tablo, not just for this profile
 
 
 class ProgressRequest(BaseModel):
@@ -46,7 +47,7 @@ class ProtectRequest(BaseModel):
 @router.get("/in_progress")
 async def list_in_progress():
     """Partly watched recordings, for 'Continue watching'."""
-    return {"episodes": get_in_progress_episodes()}
+    return {"episodes": profiles.in_progress(get_in_progress_episodes())}
 
 
 @router.post("/{episode_id}/progress")
@@ -55,6 +56,10 @@ async def save_progress(episode_id: str, req: ProgressRequest):
     ep = get_episode_by_id(episode_id)
     if not ep:
         raise HTTPException(status_code=404, detail="Episode not found")
+    prof = profiles.active()
+    if prof and not prof["main"]:  # this profile's own (the main one's is the Tablo's)
+        profiles.set_position(prof["id"], ep["id"], req.position)
+        return {"success": True, "position": req.position}
     resp = await tablo_manager.request_recording("PATCH", ep["path"], json.dumps({"position": req.position}))
     if resp.status_code not in (200, 204):
         raise HTTPException(status_code=502, detail=f"Tablo error {resp.status_code}")
@@ -68,6 +73,10 @@ async def set_watched(episode_id: str, req: WatchedRequest):
     ep = get_episode_by_id(episode_id)
     if not ep:
         raise HTTPException(status_code=404, detail="Episode not found")
+    prof = profiles.active()
+    if prof and not prof["main"]:
+        profiles.set_watched(prof["id"], ep["id"], req.watched)
+        return {"success": True, "watched": req.watched, "show": profiles.show(get_show_by_id(ep["show_id"]), prof)}
     # Clear the resume point either way: finished, or explicitly reset to unwatched
     body = {"watched": True} if req.watched else {"watched": False, "position": 0}
     resp = await tablo_manager.request_recording("PATCH", ep["path"], json.dumps(body))
@@ -76,7 +85,7 @@ async def set_watched(episode_id: str, req: WatchedRequest):
     if not req.watched:
         set_episode_progress(ep["id"], position=0)
     set_episode_progress(ep["id"], watched=req.watched)
-    return {"success": True, "watched": req.watched, "show": get_show_by_id(ep["show_id"])}
+    return {"success": True, "watched": req.watched, "show": profiles.show(get_show_by_id(ep["show_id"]))}
 
 
 @router.get("/{episode_id}/previews")
@@ -383,66 +392,41 @@ async def export_batch(req: ExportBatchRequest):
 
 
 @router.delete("/{episode_id}")
-async def delete_single_episode(episode_id: str):
-    """Send signed DELETE to Tablo hardware and remove from SQLite cache."""
+async def delete_single_episode(episode_id: str, everyone: bool = False):
+    """Delete a recording from the Tablo. With profiles, only for this profile (everyone=False):
+    the Tablo deletes it once everyone following the show is done with it (app/profiles.py)."""
     ep = get_episode_by_id(episode_id)
     if not ep:
         raise HTTPException(status_code=404, detail="Episode not found")
-
-    path = ep["path"]
-    show_id = ep["show_id"]
-
-    if not tablo_manager.is_authenticated:
-        raise HTTPException(status_code=400, detail="Tablo device is not connected")
-
-    try:
-        ok = await tablo_manager.delete_airing(path)
-    except Exception as e:
-        raise HTTPException(status_code=502, detail=f"Tablo delete failed: {e}")
-    if not ok:
-        raise HTTPException(status_code=502, detail="Tablo refused to delete the recording")
-
-    # Device confirmed: remove from local database and update show stats
-    delete_episode(episode_id)
-    updated_show = get_show_by_id(show_id)
-
+    prof = profiles.active()
+    if not prof or everyone:
+        if not tablo_manager.is_authenticated:
+            raise HTTPException(status_code=400, detail="Tablo device is not connected")
+    result = await profiles.delete([ep], everyone)
+    if result["errors"] and not result["hidden_ids"]:
+        raise HTTPException(status_code=502, detail=f"Tablo delete failed: {result['errors'][0]}")
     return {
         "success": True,
         "deleted_id": episode_id,
-        "show": updated_show
+        # Still on the Tablo, deleted only for this profile, and who it waits on
+        "hidden": episode_id in result["hidden_ids"],
+        "waiting_on": result["waiting_on"],
+        "show": profiles.show(get_show_by_id(ep["show_id"])),
     }
 
 
 @router.post("/bulk_delete")
 async def bulk_delete_episodes(req: BulkDeleteRequest):
-    """Delete multiple episodes at once."""
-    deleted = []
-    errors = []
-    affected_shows = set()
-
-    for ep_id in req.episode_ids:
-        ep = get_episode_by_id(ep_id)
-        if not ep:
-            continue
-        path = ep["path"]
-        show_id = ep["show_id"]
-        affected_shows.add(show_id)
-
-        try:
-            if not tablo_manager.is_authenticated:
-                raise RuntimeError("Tablo device is not connected")
-            if not await tablo_manager.delete_airing(path):
-                raise RuntimeError("Tablo refused to delete the recording")
-            delete_episode(ep_id)
-            deleted.append(ep_id)
-        except Exception as e:
-            errors.append(f"Failed deleting {ep_id}: {e}")
-
-    updated_shows = [s for sid in affected_shows if (s := get_show_by_id(sid))]
-
+    """Delete several recordings at once (as delete_single_episode)."""
+    eps = [ep for ep_id in req.episode_ids if (ep := get_episode_by_id(ep_id))]
+    result = await profiles.delete(eps, req.everyone)
+    gone = set(result["deleted_ids"]) | set(result["hidden_ids"])
+    updated_shows = [s for sid in {e["show_id"] for e in eps} if (s := profiles.show(get_show_by_id(sid)))]
     return {
-        "deleted_count": len(deleted),
-        "deleted_ids": deleted,
-        "errors": errors,
+        "deleted_count": len(gone),
+        "deleted_ids": [e["id"] for e in eps if e["id"] in gone],
+        "hidden_ids": result["hidden_ids"],
+        "waiting_on": result["waiting_on"],
+        "errors": result["errors"],
         "updated_shows": updated_shows
     }

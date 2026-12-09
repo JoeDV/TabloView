@@ -335,6 +335,9 @@ async def set_series_schedule(payload: SeriesScheduleRequest):
         update_guide_show_schedule(path, rule)
         background.start(refresh_series_airing_states(path))
         updated = get_guide_show_by_path(path)
+        if rule != "none":
+            from .. import profiles
+            profiles.note_recording((updated or {}).get("title"))  # My shows: who set it to record
 
         return {
             "success": True,
@@ -528,6 +531,12 @@ async def set_episode_schedule(payload: EpisodeScheduleRequest):
                 detail=f"Tablo error: {resp.text[:120]}"
             )
         update_airing_schedule_states({path: "scheduled" if payload.scheduled else "none"})
+        if payload.scheduled:
+            from .. import profiles
+            from ..database import get_connection
+            with get_connection() as conn:
+                row = conn.execute("SELECT show_title FROM guide_airings WHERE path = ?", (path,)).fetchone()
+            profiles.note_recording(row["show_title"] if row else None)
         return {
             "success": True,
             "path": path,
