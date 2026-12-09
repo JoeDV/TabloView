@@ -1,20 +1,19 @@
 # Builds the Mac app (TabloView.app for Apple Silicon, in a .dmg) on GitHub's Macs and attaches it to
-# the release. Runs by itself when a release is published (packaging/publish-release.ps1), or by hand
-# for a release that's already out (Actions → Mac app → Run workflow, with its tag, e.g. v1.4.9).
+# a release. The repo's releases are immutable (nothing can be added once published), so
+# packaging/publish-release.ps1 creates the release as a draft, starts this with its tag and commit,
+# waits, and only then publishes it. By hand: Actions → Mac app → Run workflow, with a draft's tag.
 # The app isn't signed with an Apple Developer ID, so macOS asks once before opening it (MAC.md).
 name: Mac app
 
 on:
-  release:
-    types: [published]
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag to attach to (e.g. v1.4.9)"
+        description: "Draft release to attach to (e.g. v1.5.1)"
         required: true
       ref:
-        description: "Code to build, if not the tag's (e.g. main, for a release made before the Mac app existed)"
-        required: false
+        description: "Commit or branch to build (a draft's tag doesn't exist yet)"
+        required: true
 
 permissions:
   contents: write  # to attach the .dmg to the release
@@ -24,7 +23,7 @@ jobs:
     runs-on: macos-15  # Apple Silicon (macos-14 was retired)
     timeout-minutes: 30
     env:
-      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      TAG: ${{ inputs.tag }}
       GH_TOKEN: ${{ github.token }}
       # FFmpeg 9.1 for Apple Silicon from Martin Riedl's build server (static, x264 and VideoToolbox,
       # teletext captions), pinned by its checksum
@@ -33,7 +32,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.ref || env.TAG }}
+          ref: ${{ inputs.ref }}
 
       - uses: actions/setup-python@v5
         with:
@@ -55,7 +54,10 @@ jobs:
           build/stage/ffmpeg/ffmpeg -hide_banner -version | head -1
           build/stage/ffmpeg/ffmpeg -hide_banner -encoders | grep -E 'h264_videotoolbox|libx264'
           python -c "import sys; sys.path.insert(0, '.'); from app.icon import save_icns; save_icns('build/stage/tabloview.icns')"
-          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern TabloView-TV.apk --dir build/stage
+          # The TV app from this release, or (a Mac-only release) the latest one
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern TabloView-TV.apk --dir build/stage             || gh release download --repo "$GITHUB_REPOSITORY" --pattern TabloView-TV.apk --dir build/stage
+          # The version is the code's own (a Mac-only release's tag needn't be vX.Y.Z)
+          echo "VERSION=$(sed -nE 's/^APP_VERSION = "(.+)"/\1/p' app/config.py)" >> "$GITHUB_ENV"
 
       - name: Build TabloView.app
         run: |
@@ -78,12 +80,11 @@ jobs:
           cat "$TABLOVIEW_HOME/logs/tabloview.log" || true
           [ "$ok" = 1 ]
           cat info.json; echo
-          python -c "import json; d = json.load(open('info.json')); assert d['mac_app'] and d['ffmpeg_found'] and d['version'] == '${TAG#v}', d"
+          python -c "import json; d = json.load(open('info.json')); assert d['mac_app'] and d['ffmpeg_found'] and d['version'] == '$VERSION', d"
           pkill -f TabloView.app/Contents/MacOS/TabloView || true
 
       - name: Make the .dmg and attach it to the release
         run: |
-          VERSION="${TAG#v}"
           mkdir -p dmg
           cp -R dist/TabloView.app dmg/
           ln -s /Applications dmg/Applications
