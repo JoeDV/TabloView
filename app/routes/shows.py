@@ -44,7 +44,7 @@ def _with_rules(show: Optional[dict]) -> Optional[dict]:
     """Add the show's keep rule (on the Tablo) and cleanup rule (in TabloView); this profile's counts."""
     if show:
         show = {**profiles.show(dict(show)), "keep": show_keep(show), "cleanup_days": cleanup.rules().get(show["id"]),
-                "find_commercials": show["id"] in commercials.enabled_shows(),
+                "find_commercials": commercials.is_on(show["id"]),
                 "auto_export": show["id"] in autoexport.enabled_shows(),
                 "plex": bool(load_settings().get("plex_server")),
                 "plex_archive": show["id"] in plex.archived_shows()}
@@ -198,7 +198,7 @@ def _commercials_show_id(show_id: Optional[str], title: Optional[str]) -> str:
 
 @router.get("/commercials")
 async def get_commercials_setting(show_id: Optional[str] = None, title: Optional[str] = None):
-    return {"on": _commercials_show_id(show_id, title) in commercials.enabled_shows()}
+    return {"on": commercials.is_on(_commercials_show_id(show_id, title))}
 
 
 @router.post("/commercials/redo")

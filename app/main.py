@@ -74,12 +74,15 @@ async def lifespan(app: FastAPI):
     unused_streams = asyncio.create_task(transcode_manager.abandoned_loop())
     from . import reminders
     reminder_check = asyncio.create_task(reminders.worker_loop())
+    from . import record_from_here
+    from_here = asyncio.create_task(record_from_here.worker_loop())
     from . import tuner
     await tuner.start()  # the HDHomeRun-style tuner for Plex and the others, if turned on
 
     yield
 
     reminder_check.cancel()
+    from_here.cancel()
     await tuner.stop()
 
     auto_sync.cancel()

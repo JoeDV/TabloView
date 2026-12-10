@@ -1819,11 +1819,35 @@ const player = {
     const hit = this.liveAiring();
     if (!hit) return;
     if (isRecording(hit.a)) { this.banner(`${hit.a.title} is recording on your Tablo`); return; }
+    // Rewound: the Tablo records from now; TabloView can keep its buffer from here and join it on
+    const v = $('#video');
+    const end = v && v.seekable && v.seekable.length ? v.seekable.end(v.seekable.length - 1) : 0;
+    const behind = end ? Math.max(0, end - v.currentTime) : 0;
+    let fromHere = false;
+    if (behind >= 30 && this.s.sessionId) {
+      const back = behind < 90 ? `${Math.round(behind)} seconds` : `${Math.round(behind / 60)} minutes`;
+      const how = await choose(`Record ${hit.a.title} from where you are?`,
+        `Your Tablo can only record from now. TabloView can keep the ${back} you've gone back, and when the recording has finished, put both together in one MP4 in your export folder. The recording in your Library still starts from now.`,
+        [{ label: `From here (${back} back)`, value: 'here' }, { label: 'From now', value: 'now' }, { label: 'Cancel', value: null }]);
+      if (!how) return;
+      fromHere = how === 'here';
+    }
     try {
       if (hit.a.airing_id) await api('/api/streaming/record', { method: 'POST', body: JSON.stringify({ airing_id: hit.a.airing_id, scheduled: true }) });
       else await api('/api/guide/episodes/schedule', { method: 'POST', body: JSON.stringify({ path: hit.a.path, scheduled: true }) });
       hit.a.schedule_state = 'scheduled';
-      this.banner(`Recording ${hit.a.title} until it ends. It'll be in your Library.`);
+      if (fromHere) {
+        try {
+          await api('/api/live/record_from_here', { method: 'POST', body: JSON.stringify({
+            session_id: this.s.sessionId, behind, show_title: hit.a.show_title || hit.a.title, title: hit.a.title,
+            episode_title: hit.a.episode_title || '', air_datetime: hit.a.air_datetime, duration: hit.a.duration || 0, channel: hit.c.name || '' }) });
+          this.banner(`Recording ${hit.a.title}. When it's done, it'll be in the export folder from here, in one file.`, 5000);
+        } catch (err) {
+          this.banner(`Recording ${hit.a.title} from now (the part before couldn't be kept: ${err.message})`, 5000);
+        }
+      } else {
+        this.banner(`Recording ${hit.a.title} until it ends. It'll be in your Library.`);
+      }
     } catch (err) {
       this.banner(`Couldn't record it: ${err.message}`);
     }

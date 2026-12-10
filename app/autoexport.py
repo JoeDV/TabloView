@@ -109,7 +109,7 @@ async def run_once() -> None:
     # Exports without the commercials: wait until TabloView has looked for this recording's breaks
     # (it does once a recording has finished, for shows with Skip commercials on)
     cutting = load_settings().get("export_cut_breaks")
-    finding = set(commercials.enabled_shows()) if cutting else set()
+    finding = {s for s in shows if commercials.is_on(s)} if cutting else set()
     for show_id in shows:
         looked = get_commercials([ep["id"] for ep in get_episodes_by_show(show_id)]) if show_id in finding else {}
         for ep in get_episodes_by_show(show_id):

@@ -620,13 +620,44 @@ _summary_cache: Dict[str, object] = {"at": 0.0, "value": None}
 
 
 def enabled_shows() -> List[str]:
+    """The shows turned on one by one (all their unwatched recordings)."""
     return list(load_settings().get("commercial_shows") or [])
+
+
+def all_shows() -> Optional[Dict[str, object]]:
+    """Every show (Settings): {"since": when it was turned on, "off": shows turned off}, or None."""
+    s = load_settings()
+    if not s.get("commercial_all_shows"):
+        return None
+    return {"since": s.get("commercial_all_since") or "", "off": list(s.get("commercial_off_shows") or [])}
+
+
+def is_on(show_id: str) -> bool:
+    """Whether this show's recordings get their breaks found: turned on for it, or every show is."""
+    every = all_shows()
+    if every is not None:
+        return show_id not in every["off"]
+    return show_id in enabled_shows()
 
 
 def set_show(show_id: str, on: bool) -> List[str]:
     shows = [s for s in enabled_shows() if s != show_id] + ([show_id] if on else [])
-    save_settings({"commercial_shows": shows})
+    change: Dict[str, object] = {"commercial_shows": shows}
+    if all_shows() is not None:
+        off = [s for s in load_settings().get("commercial_off_shows") or [] if s != show_id]
+        change["commercial_off_shows"] = off + ([] if on else [show_id])
+    save_settings(change)
     return shows
+
+
+def set_all_shows(on: bool) -> None:
+    """Every show: new recordings from now on (finding all of every show's old ones could take days).
+    Turning it off leaves the shows turned on one by one as they were."""
+    if on == bool(load_settings().get("commercial_all_shows")):
+        return
+    since = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%MZ") if on else None
+    save_settings({"commercial_all_shows": on, "commercial_all_since": since, "commercial_off_shows": []})
+    _summary_cache["at"] = 0.0
 
 
 def queued_episodes() -> List[str]:
@@ -756,8 +787,11 @@ def pending(shows: Optional[List[str]] = None) -> List[Dict[str, str]]:
     shows = enabled_shows() if shows is None else shows
     queued = queued_episodes()
     redo = redo_episodes()
-    if not shows and not queued and not redo:
+    every = all_shows()
+    if not shows and not queued and not redo and every is None:
         return []
+    off = every["off"] if every else []
+    omarks = ",".join("?" * len(off)) or "''"
     marks = ",".join("?" * len(shows)) or "''"
     qmarks = ",".join("?" * len(queued)) or "''"
     rmarks = ",".join("?" * len(redo)) or "''"
@@ -782,11 +816,15 @@ def pending(shows: Optional[List[str]] = None) -> List[Dict[str, str]]:
                    -- couldn't be read (the Tablo busy, the network): again an hour later, 3 tries in all
                    OR (c.status = 'failed' AND COALESCE(c.tries, 0) < 3 AND c.analyzed_at < ?
                        AND e.status != 'Watched'))
-              AND (e.id IN ({qmarks}) OR (e.show_id IN ({marks}) AND e.status != 'Watched'))
+              AND (e.id IN ({qmarks})
+                   OR (e.show_id IN ({marks}) AND e.show_id NOT IN ({omarks}) AND e.status != 'Watched')
+                   -- every show: recordings since it was turned on
+                   OR (? IS NOT NULL AND e.show_id NOT IN ({omarks}) AND e.air_date >= ? AND e.status != 'Watched'))
                -- asked for again with Claude from the episode menu, watched or not
                OR e.id IN ({rmarks})
             ORDER BY e.air_date DESC
-        """, [claude_since, claude_since, claude_since, retry_before, retry_before, *queued, *shows, *redo]).fetchall()
+        """, [claude_since, claude_since, claude_since, retry_before, retry_before, *queued, *shows, *off,
+              every["since"] if every else None, *off, every["since"] if every else None, *redo]).fetchall()
     found = []
     for r in rows:
         details = recording_details(r["raw_json"])
@@ -824,7 +862,8 @@ def summary() -> Optional[Dict[str, object]]:
 def _cached_pending() -> List[Dict[str, str]]:
     """pending(), at most every 15 s (the status line asks every few seconds)."""
     if time.time() - float(_summary_cache["at"]) > 15:
-        _summary_cache["value"] = pending() if (enabled_shows() or queued_episodes() or redo_episodes()) else []
+        busy = enabled_shows() or queued_episodes() or redo_episodes() or all_shows() is not None
+        _summary_cache["value"] = pending() if busy else []
         _summary_cache["at"] = time.time()
     return _summary_cache["value"] or []
 

@@ -705,6 +705,29 @@ async def extra_mark(req: ExtraMark):
     return extra_channels.mark(req.key, favorite=req.favorite, hidden=req.hidden)
 
 
+class FromHereRequest(BaseModel):
+    session_id: str = Field(max_length=64)
+    behind: float = Field(ge=0, le=60 * 60)  # seconds behind live where the player is
+    show_title: str = Field(max_length=300)
+    title: str = Field(default="", max_length=300)
+    episode_title: str = Field(default="", max_length=300)
+    air_datetime: str = Field(max_length=40)
+    duration: int = Field(default=0, ge=0, le=24 * 3600)
+    channel: str = Field(default="", max_length=100)
+
+
+@router.post("/record_from_here")
+async def record_from_here(req: FromHereRequest):
+    """After Record on live TV rewound: keep the buffer from where the player is, to join to the
+    Tablo's recording once it has finished (app/record_from_here.py)."""
+    from .. import record_from_here as rfh
+    try:
+        job = await rfh.keep_and_follow(req.session_id, req.behind, req.model_dump())
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return {"id": job["id"], "seconds": job["seconds"]}
+
+
 class ReminderRequest(BaseModel):
     channel_key: str = Field(max_length=300)
     channel_id: str = Field(max_length=100)

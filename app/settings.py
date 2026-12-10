@@ -67,6 +67,11 @@ DEFAULTS: Dict[str, Any] = {
     "sports_extra_minutes": 0,  # extra time after live games for episodes set to record (app/sports_overrun.py; 0 = off)
     "rerecord_failed": True,  # schedule a rerun of a recording that failed or came out short (app/rerecord.py)
     "commercial_shows": [],  # show ids whose recordings get commercial breaks found (app/commercials.py)
+    # Every show: new recordings of every show get them found (those from before it was turned on only
+    # for the shows in commercial_shows), less the shows turned off one by one
+    "commercial_all_shows": False,
+    "commercial_all_since": None,  # when it was turned on (UTC, as episodes.air_date)
+    "commercial_off_shows": [],
     "commercial_episodes": [],  # single recordings asked for from the episode menu
     # Recordings done before, to be found again: Find again, or with Claude (missing here until 1.3.7,
     # so those requests were dropped without a word)

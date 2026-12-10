@@ -3471,6 +3471,13 @@ function channelName(c) {
 }
 
 // What a channel is airing now, and next
+// Record from here: rewound at least this far (seconds) before Record offers it
+const FROM_HERE_MIN = 30;
+const fmtMinutesBack = s => (s < 90 ? `${Math.round(s)} seconds` : `${Math.round(s / 60)} minutes`);
+const keepFromHere = (sessionId, behind, hit) => api('/api/live/record_from_here', { method: 'POST', body: JSON.stringify({
+  session_id: sessionId, behind, show_title: hit.a.show_title || hit.a.title, title: hit.a.title, episode_title: hit.a.episode_title || '',
+  air_datetime: hit.a.air_datetime, duration: hit.a.duration || 0, channel: hit.c.name || '' }) });
+
 function nowNext(c, now = Date.now()) {
   const list = c.airings || [];
   const i = list.findIndex(a => {
@@ -4081,7 +4088,7 @@ PAGES.help = async (r, token) => {
       <div class="list"><div class="loading-line"><span class="spinner"></span>Loading…</div></div></div>`);
     let html;
     try {
-      const res = await fetch('/static/help.html?v=49');
+      const res = await fetch('/static/help.html?v=50');
       if (!res.ok) throw new Error(res.status);
       html = await res.text();
     } catch (err) { if (!stale(token)) view().querySelector('.list').outerHTML = errorState(err); return; }
@@ -4296,7 +4303,7 @@ PAGES.settings = async (r, token) => {
       ${setSwitch('Stop where I land when searching', 'Skipping ahead or back, or clicking the timeline, in a recording waits there until you press Play (OK on a TV). Off: it plays on straight away. For every device, TV view too.', 'stop-after-search', settings.stop_after_search !== false)}`);
 
   // ---- Commercials & dropouts
-  const skipping = setCard('Skipping', 'For shows with Skip commercials turned on, on the show’s page.', `
+  const skipping = setCard('Skipping', 'How the breaks TabloView found are skipped. Which shows it finds them in: under Finding them, below.', `
       ${setSwitch('Skip commercial breaks automatically', 'Off: a Skip break button appears instead (or press S). Breaks over 7 minutes are never skipped on their own.', 'skip-commercials', settings.skip_commercials)}
       ${setSwitch('Skip signal dropouts automatically', 'Parts a weak signal broke up or froze, marked in red on the timeline. Off: a Skip dropout button appears instead.', 'skip-dropouts', settings.skip_dropouts)}`);
 
@@ -4304,6 +4311,7 @@ PAGES.settings = async (r, token) => {
     ? `<span class="set-pill ok">On</span>${settings.claude_last_cost != null ? ` <span class="dim">· last recording about $${settings.claude_last_cost.toFixed(2)}</span>` : ''}`
     : '<span class="set-pill">Off</span>';
   const finding = setCard('Finding them', 'In the background, on this PC, while nothing is playing.', `
+      ${setSwitch('Find commercials in every show', 'Each new recording is searched as soon as it has finished recording, so it’s ready when you sit down to watch. Off: only shows with Skip commercials turned on, on the show’s page. Recordings from before aren’t searched (turn Skip commercials on for a show to do its older ones), and a show can be left out by turning it off on its page.', 'commercial-all-shows', settings.commercial_all_shows)}
       ${setRow(`Find commercials with Claude ${claudeStatus}`, 'More accurate on channels without a logo, such as CBS. With your own Anthropic API key, Claude looks at each recording’s preview pictures (one every 10 seconds), which are sent to Anthropic: about 5 cents per hour of TV, on your Anthropic account. Without a key TabloView finds the breaks itself. The key also lets Claude pick the Guide’s For you shows (about 4 cents a week at most).',
         !info.this_computer ? '<span class="dim">From the computer running it</span>'
         : `<button class="btn btn-sm" data-action="claude-key">${settings.claude_key_set ? 'Change key' : 'Add API key'}</button>
@@ -5188,12 +5196,41 @@ const player = {
   async recordLive() {
     const hit = this.liveAiring();
     if (!hit) return;
+    // Rewound: the Tablo can only record from now, but TabloView can keep what's in its buffer
+    // from here and join it on once the recording is done (app/record_from_here.py)
+    const w = this.liveWindow();
+    const behind = w ? Math.max(0, w.end - this.video().currentTime) : 0;
+    let fromHere = false;
+    if (behind >= FROM_HERE_MIN && state.stream.sessionId) {
+      const back = fmtMinutesBack(behind);
+      const how = await openModal(`
+        <div class="dialog-body">
+          <div class="dialog-title">Record ${esc(hit.a.title)} from where you are?</div>
+          <div class="dialog-text">Your Tablo can only record from now. TabloView can keep the ${esc(back)} you've gone back, and when the recording has finished, put both together in one MP4 in your export folder. The recording in your Library still starts from now.</div>
+        </div>
+        <div class="dialog-foot">
+          <button class="btn" data-action="modal-cancel">Cancel</button>
+          <button class="btn" data-action="modal-choice" data-value="now">From now</button>
+          <button class="btn btn-primary" data-action="modal-choice" data-value="here" data-autofocus>From here (${esc(back)} back)</button>
+        </div>`);
+      if (!how) return;
+      fromHere = how === 'here';
+    }
     try {
       if (hit.a.airing_id) await api('/api/streaming/record', { method: 'POST', body: JSON.stringify({ airing_id: hit.a.airing_id, scheduled: true }) });
       else await api('/api/guide/episodes/schedule', { method: 'POST', body: JSON.stringify({ path: hit.a.path, scheduled: true }) });
       hit.a.schedule_state = 'scheduled';
       state.upcoming = null;
-      toast(`Recording ${hit.a.title} on your Tablo from now until it ends. It'll be in your Library.`, 'success');
+      if (fromHere) {
+        try {
+          await keepFromHere(state.stream.sessionId, behind, hit);
+          toast(`Recording ${hit.a.title} on your Tablo. When it's done, it'll be in your export folder from where you are, in one MP4.`, 'success');
+        } catch (err) {
+          toast(`Recording ${hit.a.title} from now, but the part you went back to couldn't be kept: ${err.message}`, 'error');
+        }
+      } else {
+        toast(`Recording ${hit.a.title} on your Tablo from now until it ends. It'll be in your Library.`, 'success');
+      }
     } catch (err) {
       toast(`Couldn't record it: ${err.message}`, 'error');
     }
@@ -7412,6 +7449,12 @@ const CHANGES = {
     try {
       await api('/api/settings', { method: 'POST', body: JSON.stringify({ skip_commercials: el.checked }) });
       toast(el.checked ? 'Commercial breaks will be skipped automatically' : 'A Skip break button will appear instead');
+    } catch (err) { el.checked = !el.checked; toast(err.message, 'error'); }
+  },
+  'commercial-all-shows': async el => {
+    try {
+      await api('/api/settings', { method: 'POST', body: JSON.stringify({ commercial_all_shows: el.checked }) });
+      toast(el.checked ? 'Commercials will be found in every new recording' : 'Commercials will be found only in the shows you turn on');
     } catch (err) { el.checked = !el.checked; toast(err.message, 'error'); }
   },
   'skip-dropouts': async el => {

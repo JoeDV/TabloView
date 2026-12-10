@@ -598,6 +598,35 @@ export const SUITES = {
     t.check('Back to no profiles: nothing asked, no header', await b.ev(`!API_HEADERS['X-Profile'] && document.getElementById('profileChip').classList.contains('hidden')`));
   },
 
+  // Record from here: live TV rewound, Record asks From here / From now; From here keeps the buffer
+  // (both requests faked: nothing is set to record)
+  async fromhere(b, t) {
+    await b.open('#/');
+    const airing = `{ c: { name: 'PBS' }, a: { title: 'PBS NewsHour', show_title: 'PBS NewsHour', air_datetime: new Date().toISOString(), duration: 3600, path: '/guide/series/episodes/1' } }`;
+    await b.ev(`player.liveAiring = () => (${airing}); player.liveWindow = () => ({ start: 0, end: 900 });
+      player.video = () => ({ currentTime: 600 }); player.updateRecordButton = () => {}; state.stream.sessionId = 'abc123';
+      window.__writes = []; player.recordLive(); true`);
+    t.check('Rewound 5 minutes: Record asks From here or From now', await b.waitFor(`/From here \\(5 minutes back\\)/.test(document.querySelector('.overlay [data-value="here"]')?.textContent || '')
+      && !!document.querySelector('.overlay [data-value="now"]')`, 5000));
+    await b.ev(`document.querySelector('.overlay [data-value="here"]').click()`);
+    t.check('From here: records on the Tablo, then keeps the buffer from 5 minutes back', await b.waitFor(`(() => {
+      const w = window.__writes.map(x => x[1].replace(location.origin, ''));
+      const keep = window.__writes.find(x => x[1].includes('/api/live/record_from_here'));
+      return w[0] === '/api/guide/episodes/schedule' && keep && JSON.parse(keep[2]).behind === 300 && JSON.parse(keep[2]).session_id === 'abc123';
+    })()`, 5000));
+    await b.ev(`window.__writes = []; player.liveWindow = () => ({ start: 0, end: 900 }); player.video = () => ({ currentTime: 895 }); player.recordLive(); true`);
+    t.check('At live: no question, just Record', await b.waitFor(`window.__writes.length === 1 && !document.querySelector('.overlay [data-value="here"]')`, 5000));
+  },
+
+  // Settings → Commercials & dropouts → Find commercials in every show (the save is faked, but checked)
+  async everyshow(b, t) {
+    await b.open('#/');
+    await b.go('#/settings?tab=commercials', `document.querySelector('[data-change="commercial-all-shows"]')`, 30000);
+    t.check('Every show switch is in Finding them', await b.ev(`/Find commercials in every show/.test(document.body.textContent)`));
+    await b.ev(`window.__writes = []; const el = document.querySelector('[data-change="commercial-all-shows"]'); el.click(); true`);
+    t.check('Turning it on saves commercial_all_shows', await b.waitFor(`window.__writes.some(x => x[1].endsWith('/api/settings') && JSON.parse(x[2]).commercial_all_shows === true)`, 5000));
+  },
+
   async tvprofiles(b, t) {
     await b.send('Page.navigate', { url: `${BASE}/tv#/` });
     await b.waitFor(`typeof showHome === 'function' && !!document.querySelector('.shelf, .empty')`, 30000);

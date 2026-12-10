@@ -47,6 +47,21 @@ class CommercialQueueTests(unittest.TestCase):
         db.save_commercials("a3", "done", [])
         self.assertEqual(self.ids(), [])
 
+    def test_every_show_does_new_recordings_and_leaves_out_shows_turned_off(self):
+        db.upsert_episode(episode("c1", "showc", air="2026-10-12T00:00Z"))
+        db.upsert_episode(episode("c0", "showc", air="2026-10-01T00:00Z"))  # from before: left alone
+        commercials.set_all_shows(True)
+        self.settings["commercial_all_since"] = "2026-10-10T00:00Z"
+        self.assertEqual(self.ids(), ["c1", "a1", "a2"])
+        self.assertTrue(commercials.is_on("showb"))
+        commercials.set_show("showc", False)
+        self.assertFalse(commercials.is_on("showc"))
+        self.assertEqual(self.ids(), ["a1", "a2"])
+        commercials.set_show("showc", True)  # on by hand: its older ones too
+        self.assertEqual(self.ids(), ["c1", "a1", "a2", "c0"])
+        commercials.set_all_shows(False)
+        self.assertEqual((self.ids(), commercials.is_on("showa")), (["c1", "c0"], False))
+
     def test_unwatched_ones_found_by_the_old_detector_are_done_again(self):
         # Colour alone found 47 s of a 4-minute Hell's Kitchen break; the logo finds all of it
         self.settings["commercial_shows"] = ["showa"]

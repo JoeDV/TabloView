@@ -55,6 +55,7 @@ class SettingsUpdate(BaseModel):
     sports_extra_minutes: Optional[Literal[0, 30, 60]] = None
     tvmaze: Optional[bool] = None
     skip_commercials: Optional[bool] = None
+    commercial_all_shows: Optional[bool] = None
     skip_dropouts: Optional[bool] = None
     find_dropouts: Optional[bool] = None
     home_order: Optional[List[HomeSection]] = Field(default=None, max_length=20)
@@ -554,6 +555,9 @@ async def update_settings(update: SettingsUpdate, request: Request):
         from .. import extra_channels
         extra_channels.stop_using()  # (it stays under Saved playlists, with its favorites)
     needs_restart = "allow_lan" in changes and changes["allow_lan"] != load_settings().get("allow_lan")
+    if "commercial_all_shows" in changes:
+        from .. import commercials
+        commercials.set_all_shows(changes.pop("commercial_all_shows"))  # notes when (new recordings from then on)
     saved = save_settings(changes)
     if "sports_extra_minutes" in changes:
         from .. import sports_overrun
