@@ -4,7 +4,7 @@ You need a **Tablo 4th Gen** on the same home network as your Mac, and your Tabl
 
 ## The Mac app (Apple Silicon: M1 and later)
 
-1. From the [latest release](https://github.com/JoeDV/TabloView/releases/latest), download **TabloView-<version>-AppleSilicon.dmg**. (For 1.5.0 it's on its own page: [TabloView 1.5.0 for Mac](https://github.com/JoeDV/TabloView/releases/tag/mac-1.5.0).)
+1. From the [latest release](https://github.com/JoeDV/TabloView/releases/latest), download **TabloView-<version>-AppleSilicon.dmg**.
 2. Open it and drag **TabloView** into **Applications**.
 3. Open TabloView from Applications. It isn't signed by Apple (that needs a paid Apple developer account), so the first time macOS says it can't check it for malware:
    - Click **Done** (or **OK**), then open **System Settings → Privacy & Security**, scroll down to the message about TabloView and click **Open Anyway**. Enter your Mac's password if asked, then click **Open Anyway** again.

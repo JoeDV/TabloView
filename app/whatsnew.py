@@ -13,6 +13,12 @@ from .settings import load_settings, save_settings
 
 # Newest first. Keep in step with packaging/release-notes.txt and the Store listing's "What's new".
 NOTES: Dict[str, List[str]] = {
+    "1.5.1": [
+        "Find commercials in every show: one switch in Settings → Commercials & dropouts searches every new recording once it has finished, new series included. Older recordings are searched only for shows you turn on yourself, and turning a show's switch off leaves it out.",
+        "Record from here: on live TV you've rewound, Record asks whether to record from where you are. Your Tablo can only record from now, so TabloView keeps the part you went back over and, once the recording has finished, puts both together in one MP4 in your export folder. The recording in your Library still starts from now.",
+        "On the TV, a show's page has a Skip commercials button, the same switch as on the PC.",
+        "Fixed: opening a recording that was still recording part way in (Resume, or skipping far ahead) played it from the beginning while the bar showed where you meant to be. It now starts where you left off, and sooner.",
+    ],
     "1.5.0": [
         "Profiles for everyone in the house (Settings → General → Profiles, up to six): each person has their own watched marks, places to resume, Continue watching and unwatched counts, on the PC and the TV. With one profile or none, nothing changes.",
         "With profiles, Delete removes a recording for you only. Your Tablo keeps it until everyone who watches that show has watched it or deleted it too. Delete for everyone deletes it straight away, and a show's page lists what you deleted that's still on the Tablo, with Bring back.",
