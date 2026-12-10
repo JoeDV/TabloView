@@ -55,6 +55,12 @@ class Relay:
         # When a piece last arrived from the Tablo: an export leaving breaks out writes nothing while
         # FFmpeg reads through one, so this is what tells a long break from the Tablo stopping
         self.fed_at = clock()
+        # Playing a recording still in progress from part way in: FFmpeg can't start part way into a
+        # growing playlist (it reads from the beginning and keeps what's before -ss, checked with FFmpeg
+        # 9.0.1 on 2026-12-10), so the pieces before this many seconds are left out of the playlist here.
+        # `skipped` is where the first piece kept starts: the stream's real start, to within a piece
+        self.skip = 0.0
+        self.skipped = 0.0
 
     @property
     def url(self) -> str:
@@ -73,6 +79,8 @@ class Relay:
         Lengths come from #EXTINF."""
         out, seconds, variant, rng = [], 0.0, False, None
         ends: Dict[str, int] = {}  # where the last range in each file ended (a range may leave out @offset)
+        piece: list = []  # the next piece's own tags, kept or left out with it (see skip)
+        at, left_out, first = 0.0, 0, True  # where the next piece starts; pieces left out
         for line in text.splitlines():
             s = line.strip()
             if s.startswith("#EXTINF:"):
@@ -86,6 +94,9 @@ class Relay:
                 length, _, offset = s[17:].partition("@")
                 rng = (int(offset) if offset else None, int(length))
                 continue  # the piece is a file of its own here
+            if s.startswith(("#EXTINF:", "#EXT-X-PROGRAM-DATE-TIME", "#EXT-X-DISCONTINUITY")):
+                piece.append(s)
+                continue
             if s.startswith("#") and 'URI="' in s:
                 s = re.sub(r'URI="([^"]+)"', lambda m: f'URI="{self._name(urljoin(base_url, m.group(1)), "a")}"', s)
             elif s and not s.startswith("#"):
@@ -96,8 +107,29 @@ class Relay:
                     rng = (offset, rng[1])
                     ends[target] = offset + rng[1]
                 s = self._name(target, "p" if is_playlist else "s", 0.0 if is_playlist else seconds, rng)
+                if not is_playlist:
+                    if self.skip and at + seconds <= self.skip:
+                        at += seconds
+                        left_out += 1
+                        piece, seconds, rng = [], 0.0, None
+                        continue
+                    if first and self.skip:
+                        self.skipped = at
+                    first = False
+                    at += seconds
                 seconds, variant, rng = 0.0, False, None
+                out.extend(piece)
+                piece = []
             out.append(s)
+        out.extend(piece)
+        if left_out:
+            # (numbered on from the pieces left out, so FFmpeg finds the new ones when it reloads)
+            for i, s in enumerate(out):
+                if s.startswith("#EXT-X-MEDIA-SEQUENCE:"):
+                    out[i] = f"#EXT-X-MEDIA-SEQUENCE:{int(s[22:] or 0) + left_out}"
+                    break
+            else:
+                out.insert(1, f"#EXT-X-MEDIA-SEQUENCE:{left_out}")
         return "\n".join(out) + "\n"
 
     def wait_for(self, seconds: float, rate: float) -> float:

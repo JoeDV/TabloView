@@ -118,7 +118,7 @@ class SlowRecordingTests(unittest.TestCase):
         self.addCleanup(transcode_manager.sessions.pop, "slow2", None)
         plans = []
 
-        def build(input_url, start, live, plan, session_dir, resume=False):
+        def build(input_url, start, live, plan, session_dir, resume=False, seek=True):
             plans.append(plan)
             return ["ffmpeg"]
 

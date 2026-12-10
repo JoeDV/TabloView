@@ -1735,7 +1735,10 @@ const player = {
       s.sessionId = res.session_id;
       s.captionsInVideo = res.captions !== false;
       if (res.length) s.duration = res.length;  // as the Tablo has it now (a game recorded past the guide's end)
-      this.attach(res.stream_url);
+      // A recording still in progress starts at the Tablo's piece the point falls in, a few seconds
+      // before it: the bar goes by where it really starts, and playing starts at the point
+      if (typeof res.start === 'number' && res.start <= start) s.offset = res.start;
+      this.attach(res.stream_url, start - s.offset);
       clearInterval(this.progressTimer);
       this.progressTimer = setInterval(() => this.saveProgress(), 30000);
     } catch (err) {

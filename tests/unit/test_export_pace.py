@@ -135,6 +135,71 @@ class RelayTests(unittest.TestCase):
                     export_pace.close_relay(sess.relay)
         self.assertEqual(made, [False])  # one unpaced relay, for the recording only
 
+    def test_a_recording_in_progress_starts_part_way_by_leaving_pieces_out(self):
+        # FFmpeg can't start part way into a growing playlist: it converted from the beginning while
+        # the player's bar showed the resume point (a forum user's Survivor, 2026-12-09)
+        growing = """#EXTM3U
+#EXT-X-VERSION:4
+#EXT-X-TARGETDURATION:3
+#EXT-X-MEDIA-SEQUENCE:1
+#EXTINF:2.0,
+#EXT-X-PROGRAM-DATE-TIME:2026-12-10T15:59:48.000Z
+#EXT-X-BYTERANGE:100@0
+/stream/segw.ts?a
+#EXTINF:2.0,
+#EXT-X-PROGRAM-DATE-TIME:2026-12-10T15:59:50.000Z
+#EXT-X-BYTERANGE:100@100
+/stream/segw.ts?a
+#EXTINF:2.0,
+#EXT-X-PROGRAM-DATE-TIME:2026-12-10T15:59:52.000Z
+#EXT-X-BYTERANGE:100@200
+/stream/segw.ts?a
+#EXTINF:2.0,
+#EXT-X-PROGRAM-DATE-TIME:2026-12-10T15:59:54.000Z
+#EXT-X-BYTERANGE:100
+/stream/segw.ts?a
+"""
+        r = export_pace.Relay("http://tablo/pl.m3u8")
+        r.skip = 5.0  # falls in the third piece (4-6 s)
+        out = r.rewrite(growing, "http://tablo/stream/pls.m3u8")
+        names = [line for line in out.splitlines() if line and not line.startswith("#")]
+        self.assertEqual([r.targets[n][2] for n in names], [(200, 100), (300, 100)])  # (the last range's offset follows on)
+        self.assertEqual(r.skipped, 4.0)
+        self.assertIn("#EXT-X-MEDIA-SEQUENCE:3", out)  # numbered on, so a reload finds the new pieces
+        self.assertEqual(out.count("#EXTINF"), 2)
+        self.assertEqual(out.count("PROGRAM-DATE-TIME"), 2)
+        self.assertNotIn("15:59:48", out)
+        self.assertTrue(out.startswith("#EXTM3U\n#EXT-X-VERSION:4"))
+        # Reloaded as it grows: the same pieces left out, the same names
+        again = r.rewrite(growing + "#EXTINF:2.0,\n#EXT-X-BYTERANGE:100@400\n/stream/segw.ts?a\n", "http://tablo/stream/pls.m3u8")
+        self.assertEqual([line for line in again.splitlines() if line and not line.startswith("#")][:2], names)
+        self.assertIn("#EXT-X-MEDIA-SEQUENCE:3", again)
+        # Without a start point nothing is left out (finished recordings: FFmpeg's -ss works there)
+        whole = export_pace.Relay("http://tablo/pl.m3u8").rewrite(growing, "http://tablo/stream/pls.m3u8")
+        self.assertEqual(whole.count("#EXTINF"), 4)
+        self.assertIn("#EXT-X-MEDIA-SEQUENCE:1", whole)
+
+    def test_a_recording_in_progress_isnt_seeked_by_ffmpeg(self):
+        from app import transcode
+        export_pace.local_port = 7070
+        runs = []
+        for growing in (False, True):
+            sess = transcode_manager.create_session("http://tablo/pl.m3u8")
+            self.addCleanup(transcode_manager.sessions.pop, sess.session_id, None)
+            with mock.patch.object(transcode.subprocess, "Popen", side_effect=lambda cmd, **k: runs.append(cmd) or (_ for _ in ()).throw(OSError("no ffmpeg"))):
+                try:
+                    asyncio.run(transcode_manager.start_browser_transcode(sess.session_id, "http://tablo/pl.m3u8", start=600,
+                                                                          live=False, growing=growing))
+                except OSError:
+                    pass
+            self.addCleanup(export_pace.close_relay, sess.relay)
+            if growing:
+                self.assertEqual(sess.relay.skip, 600)
+        runs = [cmd for cmd in runs if "-hls_time" in cmd]  # (not the encoder checks)
+        self.assertIn("-ss", runs[0])
+        self.assertNotIn("-ss", runs[1])
+        self.assertIn("120", runs[1][runs[1].index("-start_number") + 1])  # previews still named by position
+
     def test_no_relay_until_tabloviews_port_is_known(self):
         export_pace.local_port = None
         self.assertIsNone(export_pace.open_relay("http://tablo/pl.m3u8"))

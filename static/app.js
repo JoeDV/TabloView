@@ -5126,6 +5126,9 @@ const player = {
       state.stream.captionsInVideo = res.captions !== false;
       // Its length as the Tablo has it now (a game recorded past the guide's end, Scandy 2026-12-05)
       if (res.length) state.stream.duration = res.length;
+      // A recording still in progress starts at the Tablo's piece the point falls in, a few seconds
+      // before it: the bar goes by where it really starts, and playing starts at the point
+      if (!reuse && typeof res.start === 'number' && res.start <= start) state.stream.offset = res.start;
       if (!sameEpisode || !(state.stream.previewTimes || []).length) this.loadPreviews(id);
       // A jump within the recording starts on its first converted piece, as the TV's player does: the
       // conversion runs well ahead from there, and waiting for the buffer setting's 8 s added about

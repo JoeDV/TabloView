@@ -147,6 +147,7 @@ class StreamSession:
         self.reception = None  # live antenna channels: picture quality meter (app/reception.py)
         self.reception_task: Optional[asyncio.Task] = None
         self.relay = None  # a recording's playback reads through TabloView (export_pace, unpaced)
+        self.growing = False  # a recording still in progress (started part way in by the relay: see _seeks)
         self.last_used = time.time()  # video fetched or a check-in from its page (see ABANDONED_SECONDS)
         self.captions = True  # the video carries the broadcast's captions (not with AMD's or Apple's encoder)
         self.live = False  # live TV session (eligible for sharing across viewers on the same channel)
@@ -495,7 +496,7 @@ class TranscodeManager:
                 or bool(export_pace._tuners.get("busy")))
 
     def _build_cmd(self, input_url: str, start: int, live: bool, plan: Dict[str, Any], session_dir: Path,
-                   resume: bool = False) -> List[str]:
+                   resume: bool = False, seek: bool = True) -> List[str]:
         if live:
             # Keep the last LIVE_REWIND_MINUTES so live TV can be paused and rewound
             read_args = []
@@ -548,7 +549,7 @@ class TranscodeManager:
             "-protocol_whitelist", "file,http,https,tcp,tls,crypto",
             # Drop corrupt packets from the OTA feed instead of decoding garbage
             "-fflags", "+discardcorrupt",
-            *(["-ss", str(int(start))] if start and start > 0 else []),
+            *(["-ss", str(int(start))] if seek and start and start > 0 else []),
             *read_args,
             "-i", input_url,
             *video,
@@ -581,7 +582,7 @@ class TranscodeManager:
 
     async def start_browser_transcode(self, session_id: str, input_url: str, start: int = 0, live: bool = True,
                                       passthrough: bool = False, away: bool = False, captions: bool = False,
-                                      frame_previews: bool = True) -> str:
+                                      frame_previews: bool = True, growing: bool = False) -> str:
         """Convert a Tablo stream into H.264/AAC HLS for the browser player.
 
         live=True keeps a rolling ~90 s window (live TV). For recordings (live=False) every segment is
@@ -603,7 +604,8 @@ class TranscodeManager:
             sess.relay = export_pace.open_relay(input_url, paced=False)
             if sess.relay:
                 input_url = sess.relay.url
-        plan = await asyncio.to_thread(self._video_plan, passthrough, away, captions)
+        sess.growing = growing and not live
+        plan =await asyncio.to_thread(self._video_plan, passthrough, away, captions)
         if not frame_previews:
             plan = {**plan, "frame_previews": False}
         if plan["smooth"] and (self.smooth_live_too_slow if live else self.smooth_recordings_too_slow):
@@ -611,7 +613,7 @@ class TranscodeManager:
         sess.claimed = False if sess.claimed is None else sess.claimed
         sess.started_at = time.time()
         for attempt in range(2):
-            cmd = self._build_cmd(input_url, start, live, plan, session_dir)
+            cmd = self._build_cmd(input_url, start, live, plan, session_dir, seek=self._seeks(sess, start))
             # The child process keeps its own inherited handle; close ours right away
             with open(session_dir / "ffmpeg.log", "w", encoding="utf-8") as f:
                 proc = subprocess.Popen(cmd, stdout=f, stderr=subprocess.STDOUT, cwd=str(session_dir),
@@ -664,6 +666,8 @@ class TranscodeManager:
             playlist_output.unlink(missing_ok=True)
 
         sess.captions = encoders.keeps_captions(plan["encoder"])
+        if sess.growing and sess.relay and start > 0:
+            start = sess.relay.skipped  # where the stream really starts (the player's bar goes by it)
         sess.input_url, sess.start, sess.plan = input_url, start, plan
         away_note = f", away from home at {plan['size'][0]}p" if plan.get("size") else ""
         cc_note = ", for captions" if plan.get("for_captions") else ""
@@ -673,6 +677,17 @@ class TranscodeManager:
         elif ended_short:
             self._end_playlist(session_dir)  # (all there is: the player plays it and stops)
         return f"/api/transcoded/{session_id}/playlist.m3u8"
+
+    @staticmethod
+    def _seeks(sess: StreamSession, start: float) -> bool:
+        """Whether FFmpeg starts the recording at `start` itself (-ss). A recording still in progress comes as a
+        growing playlist, where FFmpeg can't start part way: it converted from the beginning, and the
+        player, showing the start point on its bar, played the beginning (a forum user's Survivor,
+        2026-12-09, opened again 50 minutes in). Its relay leaves out the pieces before the point instead."""
+        if sess.growing and sess.relay:
+            sess.relay.skip = sess.relay.skipped = float(start or 0)
+            return False
+        return True
 
     @staticmethod
     def _pieces(playlist: Path) -> int:
@@ -736,7 +751,8 @@ class TranscodeManager:
         if ended:
             return url  # converted to the end already
         resume_at = int(sess.start + self._playlist_seconds(session_dir))
-        cmd = self._build_cmd(sess.input_url, resume_at, False, sess.plan, session_dir, resume=True)
+        cmd = self._build_cmd(sess.input_url, resume_at, False, sess.plan, session_dir, resume=True,
+                              seek=self._seeks(sess, resume_at))
         with open(session_dir / "ffmpeg.log", "a", encoding="utf-8") as f:
             f.write(f"\n===== carrying on at {resume_at} s =====\n")
             f.flush()
@@ -818,7 +834,8 @@ class TranscodeManager:
             print(f"[Transcode] Session {sess.session_id[:8]}: FFmpeg stopped (code {sess.proc.returncode}); "
                   f"restart {restarts} with {plan['encoder']['label'] if plan['encoder'] else 'copy'}"
                   f"{'' if live else f' at {resume_at} s'}")
-            cmd = self._build_cmd(input_url, resume_at, live, plan, session_dir, resume=True)
+            cmd = self._build_cmd(input_url, resume_at, live, plan, session_dir, resume=True,
+                                  seek=live or self._seeks(sess, resume_at))
             with open(session_dir / "ffmpeg.log", "a", encoding="utf-8") as f:
                 f.write(f"\n===== restart {restarts} =====\n")
                 f.flush()

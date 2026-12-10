@@ -267,7 +267,8 @@ async def watch_episode(
                 away=away_from_home(lanauth.client_address(request)),
                 # The timeline's preview frames come from the Tablo's file once it's here (a finished
                 # recording's covers all of it); FFmpeg saving its own is for when it isn't
-                frame_previews=not (finished and previews.times(ep["id"])))
+                frame_previews=not (finished and previews.times(ep["id"])),
+                growing=not finished)
         except Exception as e:
             print(f"Transcode failed, falling back to direct proxy: {e}")
             stream_url = f"/api/hls/{sess.session_id}/playlist.m3u8"
@@ -284,6 +285,9 @@ async def watch_episode(
         "captions": sess.captions,
         "raw_playlist_url": playlist_url,
         "length": length,
+        # Where the stream starts: `start`, or for a recording still in progress, the start of the
+        # Tablo's piece it falls in (up to a few seconds earlier; see transcode._seeks)
+        "start": sess.start if transcode else start,
         "recording_state": ep.get("recording_state"),
     }
 
