@@ -627,6 +627,21 @@ export const SUITES = {
     t.check('Turning it on saves commercial_all_shows', await b.waitFor(`window.__writes.some(x => x[1].endsWith('/api/settings') && JSON.parse(x[2]).commercial_all_shows === true)`, 5000));
   },
 
+  // TV view: Skip commercials on a show's page (the save is faked, but checked)
+  async tvcommercials(b, t) {
+    await b.send('Page.navigate', { url: `${BASE}/tv#/library` });
+    await b.waitFor(`typeof showShow === 'function' && !!document.querySelector('[data-go^="#/show/"], .empty')`, 30000);
+    const go = await b.ev(`document.querySelector('[data-go^="#/show/"]')?.dataset.go || ''`);
+    if (!go) { t.skip('TV: Skip commercials on a show’s page', 'no shows'); return; }
+    await b.ev(`location.hash = ${JSON.stringify(go)}; true`);
+    t.check('TV: a show’s page has Skip commercials', await b.waitFor(`!!document.querySelector('[data-act="show-commercials"]')`, 15000));
+    const on = await b.ev(`document.querySelector('[data-act="show-commercials"]').dataset.on`);
+    await b.ev(`window.__writes = []; document.querySelector('[data-act="show-commercials"]').click(); true`);
+    t.check('TV: pressing it saves the show’s switch and says so', await b.waitFor(`window.__writes.some(x => x[1].includes('/api/shows/commercials?show_id=') && JSON.parse(x[2]).on === ${on === '1'})
+      && /Skip commercials is (on|off)/.test(document.querySelector('#dialog .dialog-title')?.textContent || '')`, 8000));
+    await b.ev(`document.querySelector('#dialog [data-choice]').click(), true`);
+  },
+
   async tvprofiles(b, t) {
     await b.send('Page.navigate', { url: `${BASE}/tv#/` });
     await b.waitFor(`typeof showHome === 'function' && !!document.querySelector('.shelf, .empty')`, 30000);

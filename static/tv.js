@@ -395,9 +395,10 @@ function renderShow(id) {
       ${show.description ? `<p class="desc">${esc(show.description)}</p>` : ''}
       ${streamingLine(d.show_title || show.title, show.category)}
       ${multiProfile() && (show.owners || []).length ? `<div class="dim">Set to record by ${esc(show.owners.join(' and '))}</div>` : ''}
-      ${deletable || (multiProfile() && show.mine === false) ? `<div class="actions" style="margin-top:1vw">
+      <div class="actions" style="margin-top:1vw">
+        <button class="btn f ${show.find_commercials ? 'primary' : ''}" data-act="show-commercials" data-show="${esc(id)}" data-on="${show.find_commercials ? '0' : '1'}" data-key="show-commercials">${show.find_commercials ? '✓ Skip commercials' : 'Skip commercials'}</button>
         ${multiProfile() && show.mine === false ? `<button class="btn f" data-act="my-show" data-show="${esc(id)}" data-key="my-show">Add to My shows</button>` : ''}
-        ${deletable ? `<button class="btn f" data-act="delete-watched" data-show="${esc(id)}" data-count="${deletable}" data-key="delete-watched">Delete watched (${deletable})</button>` : ''}</div>` : ''}
+        ${deletable ? `<button class="btn f" data-act="delete-watched" data-show="${esc(id)}" data-count="${deletable}" data-key="delete-watched">Delete watched (${deletable})</button>` : ''}</div>
     </div>
     ${seasons.length > 1 ? `<div class="subtabs">${seasons.map(n => `<button class="btn f ${n === season ? 'primary' : ''}" data-act="season" data-show="${esc(id)}" data-season="${n}" data-key="season-${n}">${n ? `Season ${n}` : 'Other'}</button>`).join('')}</div>` : ''}
     ${eps.length ? `<div class="rows">${eps.map(e => {
@@ -2603,6 +2604,21 @@ function onClick(e) {
   else if (act === 'alert') alertAiring(Number(el.dataset.i));
   else if (act === 'phone-remote') phoneDialog();
   else if (act === 'switch-profile') switchProfile();
+  else if (act === 'show-commercials') {
+    // Find this show's commercial breaks (on the PC, in the background), as the PC's switch does
+    const id = el.dataset.show, on = el.dataset.on === '1';
+    api(`/api/shows/commercials?show_id=${encodeURIComponent(id)}`, { method: 'POST', body: JSON.stringify({ on }) })
+      .then(r => {
+        if (state.shows[id]) state.shows[id].show = { ...state.shows[id].show, find_commercials: on };
+        state.focus[location.hash] = 'show-commercials';
+        renderShow(id);
+        return choose(on ? 'Skip commercials is on' : 'Skip commercials is off',
+          on ? `TabloView finds the commercial breaks in this show's recordings on your PC${r.waiting ? ` (${r.waiting} waiting)` : ''}, and in each new one once it has finished recording. They're marked on the timeline and skipped as set on the PC.`
+            : 'New recordings of this show won’t have their commercials found. Breaks already found stay.',
+          [{ label: 'OK', value: 1 }]);
+      })
+      .catch(err => choose("Couldn't change it", err.message, [{ label: 'OK', value: 1 }]));
+  }
   else if (act === 'my-show') {
     api('/api/profiles/shows', { method: 'POST', body: JSON.stringify({ show_id: el.dataset.show, mine: true }) })
       .then(r => { profiles.shows = r; return showShow(el.dataset.show); })
