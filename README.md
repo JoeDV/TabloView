@@ -1,6 +1,6 @@
 # TabloView
 
-A fast desktop app for the **Tablo 4th Gen** over-the-air DVR: browse and play your recordings, skip commercials, search the guide, schedule series, and watch live TV, two channels at once if you like, in your browser.
+A fast app for the **Tablo 4th Gen** over-the-air DVR: browse and play your recordings, skip commercials, search the guide, schedule series, and watch live TV, two channels at once if you like. It runs on your PC or Mac and you use it in the browser, on your TV with the TabloView app for Google TV and Fire TV, or from a phone or tablet.
 
 Older Tablos that have Tablo's update for the new Tablo app are reported to work too.
 
@@ -13,28 +13,43 @@ Older Tablos that have Tablo's update for the new Tablo app are reported to work
 1. Get **TabloView for TabloTV** from the [Microsoft Store](https://apps.microsoft.com/detail/9NCWVSC7KX2N) (it updates automatically), or download **`TabloView-Setup-<version>.exe`** from the [latest release](https://github.com/JoeDV/TabloView/releases/latest) and run it. No admin rights are needed; it installs just for your Windows account.
    - The installer isn't code-signed, so Windows may say *"Windows protected your PC"*. Click **More info → Run anyway**. (The Store version doesn't have this.)
 2. TabloView opens in your browser. **Sign in with your own Tablo account**; TabloView finds the Tablo on your home network.
-3. While it runs, TabloView has an icon in the system tray (bottom-right, near the clock). Right-click it to reopen the app, open your downloads folder, check for updates, or quit. To have it start quietly in the tray when you sign in to Windows, turn on **Device → Desktop app → Start TabloView when I sign in to Windows**.
+3. While it runs, TabloView has an icon in the system tray (bottom-right, near the clock). Right-click it to reopen the app, open your downloads folder, check for updates, or quit. To have it start quietly in the tray when you sign in to Windows, turn on **Settings → Desktop & network → Start with Windows**.
 
 Your password goes only to Tablo's sign-in service and is never saved. TabloView keeps the device access it receives, its settings and its cache in `%LOCALAPPDATA%\TabloView`. MP4 exports are saved to `Downloads\TabloView`.
 
 To uninstall, use **Settings → Apps → Installed apps → TabloView**. The installer version leaves its sign-in and cache in `%LOCALAPPDATA%\TabloView`; delete that folder to remove them too.
 
-### Mac and Linux
+### Mac
 
-There's no Mac or Linux package yet, but TabloView runs from its source code with a start script that sets everything up. Download **`TabloView-<version>-mac.zip`** or **`TabloView-<version>-linux.tar.gz`** from the [latest release](https://github.com/JoeDV/TabloView/releases/latest) (or clone this repository) and follow [MAC.md](MAC.md) or [LINUX.md](LINUX.md). For a home server, there's a Docker setup: see [DOCKER.md](DOCKER.md).
+On a Mac with Apple Silicon (M1 and later), download **`TabloView-<version>-AppleSilicon.dmg`** from the [latest release](https://github.com/JoeDV/TabloView/releases/latest) and drag TabloView into Applications. It runs from the menu bar and comes with FFmpeg. An Intel Mac runs TabloView from its source code instead (**`TabloView-<version>-mac.zip`**). [MAC.md](MAC.md) covers both, including opening an app that isn't signed by Apple.
+
+### Linux and Docker
+
+Download **`TabloView-<version>-linux.tar.gz`** from the [latest release](https://github.com/JoeDV/TabloView/releases/latest) (or clone this repository) and follow [LINUX.md](LINUX.md); a start script sets everything up. For a home server, there's a Docker setup: see [DOCKER.md](DOCKER.md).
+
+### On your TV (Google TV and Fire TV)
+
+TabloView keeps running on your PC or Mac, and the TV app shows it full screen with a remote-friendly layout: Home, the Library, the Guide, live TV and recordings. Turn on **Settings → Desktop & network → Network access** on the PC, then install **`TabloView-TV.apk`** on the TV with the Downloader app from `https://github.com/JoeDV/TabloView/releases/latest/download/TabloView-TV.apk`. Any other TV with a browser can open TabloView's address and choose **TV view**.
+
+Your phone can be the remote: choose **Use your phone** in TV view's menu and scan the code.
 
 ### Using it from a phone or another computer
 
-By default only the computer running TabloView can open it. To allow other devices on your home network, turn on **Device → Network access** and choose a PIN; other devices sign in with it once (the computer running TabloView never asks). If Windows asks about the firewall, allow **Private networks** only. Leave it off on shared Wi-Fi.
+By default only the computer running TabloView can open it. To allow other devices on your home network, turn on **Settings → Desktop & network → Network access** and choose a PIN; other devices sign in with it once (the computer running TabloView never asks). If Windows asks about the firewall, allow **Private networks** only. Leave it off on shared Wi-Fi. A phone or tablet can add TabloView to its home screen, where it opens full screen like an app.
 
 ## Features
 
-- **Home**: continue watching, what's on now on your channels, shows you've recorded before that are back for a new season, recent recordings, what's recording in the next 48 hours, season premieres and new primetime episodes.
-- **Recordings**: episode thumbnails; play in the browser with resume, a timeline with preview frames, closed captions, a sleep timer, auto-play of the next episode and keyboard shortcuts (press **?** in the player). **Skip commercials** for the shows you choose: TabloView finds the breaks in the background on your computer and marks them on the timeline. Open in VLC, export to MP4 (smaller H.264 or the original video; several at once), delete one, several or all watched episodes, protect recordings, set how many recordings of a show your Tablo keeps, or delete watched ones automatically. Recordings that fail or come out short are tagged and recorded again from a rerun when there is one.
-- **Guide**: search everything airing on your channels; record a series (new or all episodes) or single airings.
-- **Live TV**: a channel grid for antenna and streaming channels with recording badges and a Favorites filter, and a warning before live TV takes a tuner a recording needs. Pause and rewind up to 30 minutes, change channels from the player, and **watch two channels at once**: a live channel next to live TV or a recording, side by side, big and small, or flipping between them.
+- **Home**: continue watching, what's on now on your channels, shows you've recorded before that are back for a new season, recent recordings, what's recording in the next 48 hours, season premieres, new primetime episodes and your Guide alerts.
+- **Recordings**: episode thumbnails; play in the browser with resume, a timeline with preview frames, closed captions, a sleep timer, auto-play of the next episode and keyboard shortcuts (press **?** in the player). Play recordings that are still recording, from the start or from where you left off, or open any recording in VLC.
+- **Skip commercials**: TabloView finds the breaks in the background on your computer, in every show or only the ones you choose, and marks them on the timeline. It skips them as you watch, or shows a Skip break button if you'd rather choose.
+- **Exports**: MP4 (smaller H.264 or the original video and sound), several at once, with or without the commercials, with the breaks as chapters and captions as a .srt file, so they play well in Plex, Jellyfin and Kodi. Recordings the Tablo leaves unnumbered get their season and episode from TVmaze.
+- **Library**: delete one, several or all watched episodes, protect recordings, set how many recordings of a show your Tablo keeps, or delete watched ones automatically. Recordings that fail or come out short are tagged and recorded again from a rerun when there is one.
+- **Guide**: search everything airing on your channels for two weeks; record a series (new or all episodes) or single airings, and start a recording early or end it late. **Guide alerts** watch the guide for words you choose (a team, a movie, a special) and tell you when one comes up.
+- **Live TV**: a channel grid for antenna and streaming channels with recording badges and a Favorites filter, and a warning before live TV takes a tuner a recording needs. Pause and rewind up to 30 minutes, then **Record from here** to keep the part you went back over. Change channels from the player, flip back to the last channel, and **watch two channels at once**: side by side, big and small, or flipping between them.
+- **Your Tablo in other apps**: with **Settings → Live TV → Share your antenna channels with other apps**, Plex, Jellyfin, Emby and Channels DVR see TabloView as a tuner with your Tablo's guide, and a Roku, VLC, Kodi or smart TV can play your channels and recordings.
+- **Profiles**: up to six people, each with their own watched marks, places to resume, Continue watching and shows.
 - **Scheduled**: every series your Tablo records, upcoming recordings with Skip, conflict warnings with a one-click fix (record another airing of the same episode), and Add to calendar (Google, Outlook, Apple).
-- **Device**: sync settings, playback quality (graphics-chip encoding, optional 60 fps), space used by each show with one-click cleanup, signal health (which channels' recordings fail, why and when), a PIN for other devices, version history, and (in the Windows app) start with Windows and notifications for recording problems and conflicts.
+- **Settings**: sync, playback quality (graphics-chip encoding, optional 60 fps), space used by each show with one-click cleanup, signal health (which channels' recordings fail, why and when), a PIN for other devices, version history, and (in the Windows and Mac apps) starting with your computer and notifications for recording problems and conflicts.
 
 ## Privacy
 
