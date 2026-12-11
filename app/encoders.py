@@ -32,6 +32,13 @@ QSV_STABLE = ["-async_depth", "1", "-low_power", "0"]
 VAAPI_DEVICE = ["-vaapi_device", os.getenv("TABLOVIEW_VAAPI_DEVICE") or "/dev/dri/renderD128"]
 VAAPI_UPLOAD = ",format=nv12,hwupload"
 
+# Apple's encoder copies the broadcast's closed captions into its video by default (-a53cc), and on
+# real broadcasts that stopped FFmpeg seconds in with "Invalid data found" (exit code 183 on a Mac):
+# a forum user's M1 MacBook Air fell back to the CPU on every recording (2026-12-11). The startup test
+# (a test picture, no captions) passed. TabloView treats Apple's video as having no captions anyway
+# (CAPTIONS_KEPT), so nothing is lost.
+VT_NO_CC = ["-a53cc", "0"]
+
 # name -> (label, encoder args at normal quality, args at best quality, pixel format), in preference
 # order. An NVIDIA card comes before Intel's graphics: a PC with both (a forum user's i9-9900 with
 # UHD 630 and an RTX 4070, 2026-11-28) converted recordings on Quick Sync at 60 fps barely faster
@@ -57,9 +64,10 @@ HARDWARE = {
     # Macs: Apple's encoder (Homebrew's FFmpeg has it). Until 1.2.4 Macs always encoded on the CPU;
     # a 2-hour export took 30 minutes on an M2. A bitrate rather than -q:v, which only Apple Silicon
     # accepts; 8 Mb/s is about what Quick Sync's quality 22 gives for 1080 broadcast TV.
+    # No captions (-a53cc 0, see VT_NO_CC).
     "videotoolbox": ("Apple VideoToolbox",
-                     ["-c:v", "h264_videotoolbox", "-b:v", "8M", "-maxrate", "12M", "-bufsize", "16M"],
-                     ["-c:v", "h264_videotoolbox", "-b:v", "12M", "-maxrate", "16M", "-bufsize", "24M"], "nv12"),
+                     ["-c:v", "h264_videotoolbox", *VT_NO_CC, "-b:v", "8M", "-maxrate", "12M", "-bufsize", "16M"],
+                     ["-c:v", "h264_videotoolbox", *VT_NO_CC, "-b:v", "12M", "-maxrate", "16M", "-bufsize", "24M"], "nv12"),
 }
 # Which encoders are worth testing where: Apple's only exists on Macs, and the others not there;
 # VAAPI only on Linux
@@ -80,7 +88,7 @@ EXPORT_ARGS = {
     "vaapi": [*VAAPI_DEVICE, "-c:v", "h264_vaapi", "-rc_mode", "CQP", "-qp", "26"],
     "vaapi_lp": [*VAAPI_DEVICE, "-c:v", "h264_vaapi", "-low_power", "1", "-rc_mode", "CQP", "-qp", "26"],
     # About 2.2 GB per hour, like the others
-    "videotoolbox": ["-c:v", "h264_videotoolbox", "-b:v", "5M", "-maxrate", "8M", "-bufsize", "10M"],
+    "videotoolbox": ["-c:v", "h264_videotoolbox", *VT_NO_CC, "-b:v", "5M", "-maxrate", "8M", "-bufsize", "10M"],
     "cpu": ["-c:v", "libx264", "-preset", "faster", "-crf", "25"],
 }
 
@@ -185,7 +193,7 @@ def capped(enc: Dict[str, Any], kbps: int) -> Dict[str, Any]:
         "amf": ["-c:v", "h264_amf", "-quality", "balanced", "-rc", "vbr_peak", *rate],
         "vaapi": [*VAAPI_DEVICE, "-c:v", "h264_vaapi", "-rc_mode", "VBR", *rate],
         "vaapi_lp": [*VAAPI_DEVICE, "-c:v", "h264_vaapi", "-low_power", "1", "-rc_mode", "VBR", *rate],
-        "videotoolbox": ["-c:v", "h264_videotoolbox", *rate],
+        "videotoolbox": ["-c:v", "h264_videotoolbox", *VT_NO_CC, *rate],
     }.get(enc["name"])
     if args is None:
         # x264: its quality setting, with a ceiling (-b:v would switch it to bitrate mode)

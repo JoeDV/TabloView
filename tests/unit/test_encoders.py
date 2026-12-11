@@ -149,3 +149,37 @@ class VaapiTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class VideoToolboxCaptionTests(unittest.TestCase):
+    """Apple's encoder copying the broadcast's captions stopped FFmpeg with "Invalid data" on an M1 (code
+    183), so every recording fell back to the CPU; it's told not to, wherever it's used."""
+
+    def test_every_videotoolbox_command_leaves_captions_out(self):
+        _, normal, high, _ = encoders.HARDWARE["videotoolbox"]
+        enc = {"name": "videotoolbox", "label": "Apple VideoToolbox", "hardware": True, "args": normal, "pix_fmt": "nv12"}
+        for args in (normal, high, encoders.EXPORT_ARGS["videotoolbox"], encoders.capped(enc, 3000)["args"]):
+            i = args.index("-a53cc")
+            self.assertEqual(args[i + 1], "0")
+        self.assertNotIn("videotoolbox", encoders.CAPTIONS_KEPT)
+
+
+class FfmpegReasonTests(unittest.TestCase):
+    def test_last_error_without_progress_lines(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            Path(d, "ffmpeg.log").write_text(
+                "[hls @ 0x1] Opening '00001.ts' for writing\n"
+                "frame=  450 fps=60 q=-0.0 size=N/A time=00:00:15.01 bitrate=N/A speed=2.0x elapsed=0:00:07.50\n"
+                "[h264_videotoolbox @ 0x2] Unexpected end of SEI NAL Unit parsing size.\n"
+                "[vost#0:0/h264_videotoolbox @ 0x3] Error submitting video frame to the encoder\n"
+                "[out#0/hls @ 0x4] video:1000KiB audio:200KiB\n"
+                "frame=  451 fps=60 q=-0.0 Lsize=N/A time=00:00:15.03 bitrate=N/A speed=2.0x elapsed=0:00:07.51\n"
+                "Conversion failed!\n", encoding="utf-8")
+            why = TranscodeManager._ffmpeg_reason(Path(d))
+        self.assertIn("Unexpected end of SEI NAL Unit", why)
+        self.assertIn("Error submitting video frame", why)
+        self.assertNotIn("frame=", why)
+
+    def test_no_log(self):
+        self.assertEqual(TranscodeManager._ffmpeg_reason(Path("does-not-exist")), "")

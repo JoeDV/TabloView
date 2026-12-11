@@ -658,7 +658,9 @@ class TranscodeManager:
                 encoders.mark_failed(enc["name"])
             elif enc is not None:
                 break  # already on the CPU: nothing else to try
-            print(f"[Transcode] {sess.encoder} failed for session {session_id}; retrying on the CPU")
+            why = self._ffmpeg_reason(session_dir)
+            print(f"[Transcode] {sess.encoder} failed for session {session_id}{f' ({why})' if why else ''}; "
+                  f"retrying on the CPU")
             plan = {**plan, "encoder": encoders.cpu_fallback(plan["quality"]),
                     "smooth": plan["smooth"] and plan["encoder"] is not None}
             for old in session_dir.glob("*.ts"):
@@ -831,7 +833,9 @@ class TranscodeManager:
             sess.plan = plan  # (a stream set aside and played again carries on with it)
             done = self._playlist_seconds(session_dir)
             resume_at = start if live else int(start + done)
-            print(f"[Transcode] Session {sess.session_id[:8]}: FFmpeg stopped (code {sess.proc.returncode}); "
+            why = self._ffmpeg_reason(session_dir)
+            print(f"[Transcode] Session {sess.session_id[:8]}: FFmpeg stopped (code {sess.proc.returncode}"
+                  f"{f': {why}' if why else ''}); "
                   f"restart {restarts} with {plan['encoder']['label'] if plan['encoder'] else 'copy'}"
                   f"{'' if live else f' at {resume_at} s'}")
             cmd = self._build_cmd(input_url, resume_at, live, plan, session_dir, resume=True,
@@ -846,6 +850,23 @@ class TranscodeManager:
             sess.encoder = "copy" if plan["encoder"] is None else plan["encoder"]["label"]
             # A restart that dies straight away counts against the limit too
             await asyncio.sleep(3)
+
+    @staticmethod
+    def _ffmpeg_reason(session_dir: Path) -> str:
+        """FFmpeg's last error in the session's log, for TabloView's own log when a stream stops: the
+        exit code alone didn't say why (a Mac user's VideoToolbox stopping with code 183). Its progress
+        lines and "Opening ..." notes are left out."""
+        try:
+            with open(session_dir / "ffmpeg.log", "rb") as f:
+                f.seek(0, 2)
+                f.seek(max(0, f.tell() - 8192))
+                tail = f.read().decode("utf-8", errors="replace")
+        except OSError:
+            return ""
+        skip = ("frame=", "size=", "video:", "Opening '", "=====", "Conversion failed", "Exiting normally")
+        lines = [s.strip() for s in tail.splitlines() if s.strip() and not s.strip().startswith(skip)
+                 and "Opening '" not in s and "speed=" not in s and "audio:" not in s]
+        return " / ".join(lines[-2:])[-240:]
 
     @staticmethod
     def _playlist_size(session_dir: Path) -> Tuple[int, int]:
