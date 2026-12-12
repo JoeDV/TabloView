@@ -782,6 +782,30 @@ async def cancel_export(job_id: str):
     return {"status": "cancelling"}
 
 
+@router.post("/exports/{job_id}/play")
+async def play_export(job_id: str):
+    """Play a finished export in TabloView's player. A Smaller export (H.264 and AAC) plays as it is,
+    from /downloads; an Original one (MPEG-2 video, Dolby Digital sound) is converted from the file,
+    much faster than real time. Asked for after Record from here, whose part from before you pressed
+    Record is only in the export (a forum user, 2026-12-11)."""
+    from urllib.parse import quote
+    from ..transcode import transcode_manager
+    job = next((j for j in get_export_jobs() if j["job_id"] == job_id), None)
+    path = Path(job.get("filepath") or "") if job and job.get("status") == "completed" else None
+    if not path or not path.is_file():
+        raise HTTPException(status_code=404, detail="That export isn't in the folder any more")
+    info = await asyncio.to_thread(transcode_manager.probe_file, path)
+    if info["video"] == "h264" and info["audio"] in ("aac", ""):
+        return {"direct": True, "url": f"/downloads/{quote(job['filename'])}", "length": info["seconds"]}
+    sess = transcode_manager.create_session(str(path))
+    try:
+        stream_url = await transcode_manager.start_file_transcode(sess.session_id, path)
+    except Exception as e:
+        transcode_manager.stop_session(sess.session_id, force=True)
+        raise HTTPException(status_code=500, detail=f"Couldn't convert it for playing: {e}")
+    return {"direct": False, "session_id": sess.session_id, "stream_url": stream_url, "length": info["seconds"]}
+
+
 @router.delete("/exports/{job_id}")
 async def remove_export(job_id: str):
     """Remove a failed or cancelled export from the list (finished files stay in the folder)."""

@@ -24,6 +24,8 @@ const BROWSERS = [
 const ALLOWED_WRITES = [/^\/api\/episodes\/[^/]+\/watch$/, /^\/api\/live\/stop$/,
   // A recording's stream set aside after a skip, and played again (TabloView's own, nothing on the Tablo)
   /^\/api\/episodes\/stream\/(park|resume)$/,
+  // Play on the Downloads page: reads the export (an Original one is converted by TabloView)
+  /^\/api\/exports\/[^/]+\/play$/,
   // Phone remote: what a TV view shows, kept in TabloView's memory only
   /^\/api\/remote\/state$/,
   // Live TV tuning takes a tuner, so it's only real when a test run asks for it

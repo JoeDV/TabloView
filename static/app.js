@@ -4188,7 +4188,7 @@ function renderDownloads(jobs) {
       <div style="min-width:0"><div class="row-title">${esc(j.filename)}</div><div class="row-sub" ${j.error ? `title="${esc(j.error)}"` : ''}>${esc([fmt.bytes(j.file_size), j.created_at ? `started ${fmt.ago(j.created_at)}` : '', j.error ? (j.error.length > 160 ? `${j.error.slice(0, 160)}…` : j.error) : ''].filter(Boolean).join(' · '))}</div></div>
       <div>${j.status === 'downloading' ? `<div class="progress"><div style="width:${pct}%"></div></div><div class="row-sub" style="margin-top:4px">${pct}%</div>` : ''}</div>
       <span class="status-text ${esc(j.status)}">${esc({ downloading: 'Exporting', pending: 'Waiting' }[j.status] || j.status)}</span>
-      <div>${j.status === 'completed' ? `<a class="btn btn-sm" href="/downloads/${encodeURIComponent(j.filename)}" download>${icon('download', 15)}Save</a>`
+      <div>${j.status === 'completed' ? `<div class="dl-actions"><button class="btn btn-sm" data-action="export-play" data-id="${esc(j.job_id)}" data-name="${esc(j.filename)}">${icon('play', 14)}Play</button><a class="btn btn-sm" href="/downloads/${encodeURIComponent(j.filename)}" download>${icon('download', 15)}Save</a></div>`
         : ['downloading', 'pending'].includes(j.status) ? `<button class="btn btn-sm" data-action="export-cancel" data-id="${esc(j.job_id)}" data-name="${esc(j.filename)}">Cancel</button>`
         : `<button class="btn btn-sm btn-ghost" data-action="export-remove" data-id="${esc(j.job_id)}" title="Remove from this list">${icon('x', 14)}</button>`}</div>
     </div>`;
@@ -5081,7 +5081,7 @@ const player = {
       // Breaks and dropouts whose Skip button was put away (×): not offered again in this recording
       dismissed: sameEpisode && state.stream.dismissed ? state.stream.dismissed : new Set(),
       dropouts: sameEpisode ? state.stream.dropouts : [], skippedDropouts: sameEpisode ? state.stream.skippedDropouts : new Set(),
-      episodeId: id, channelId: null, offset: reuse ? reuse.offset : start,
+      episodeId: id, channelId: null, file: null, offset: reuse ? reuse.offset : start,
       shapeKey: ep ? ep.channel_identifier || ep.channel_name || null : null, shapeName: ep ? ep.channel_name : '',
       duration: ep ? ep.length || ep.actual_duration || ep.duration || 0 : 0,
       lastSaved: start, markedWatched: false,
@@ -5159,7 +5159,7 @@ const player = {
     $('#pbSpeed').disabled = live;  // live TV can't run faster than it's broadcast
     $('#pbChannels').classList.toggle('hidden', !live);
     if (!live) { $('#pbRecord').classList.add('hidden'); $('#pbRecord').dataset.key = ''; }
-    $('#pbDual').classList.toggle('hidden', !on || dual.on);
+    $('#pbDual').classList.toggle('hidden', !on || dual.on || !!state.stream.file);
     $('#pbLayout').classList.toggle('hidden', !on || !dual.on);
     if (live || !on) { $('#tlBreaks').innerHTML = ''; $('#tlDropouts').innerHTML = ''; $('#skipBreak').classList.add('hidden'); }
     if (!live) this.toggleChannels(false);
@@ -5281,7 +5281,7 @@ const player = {
     if (s.channelId) {
       const w = this.liveWindow();
       if (w) v.currentTime = Math.max(w.start, Math.min(w.end - 2, v.currentTime + seconds));
-    } else if (s.episodeId) {
+    } else if (s.episodeId || s.file) {
       this.hold();
       this.seekTo(this.position() + seconds);
     }
@@ -5395,6 +5395,8 @@ const player = {
     } else if (s.channelId) {
       // Live TV: re-tuning could take another tuner, so ask rather than doing it automatically
       this.message(`Live TV stopped responding. <button class="btn btn-sm btn-primary" data-action="pb-retune">Tune again</button>`);
+    } else if (s.file) {
+      this.message(`This export stopped playing. <button class="btn btn-sm" data-action="close-player">Close</button>`);
     } else {
       this.message(`Your Tablo isn’t sending the recording. <button class="btn btn-sm" data-action="close-player">Close</button>`);
     }
@@ -5554,7 +5556,7 @@ const player = {
   updateTimeline() {
     const s = state.stream, dur = s.duration;
     if (s.channelId) return this.updateLiveTimeline();
-    if (!dur || !s.episodeId) return;
+    if (!dur || !(s.episodeId || s.file)) return;
     const pct = x => `${Math.min(100, Math.max(0, (x / dur) * 100))}%`;
     const pos = this.position();
     $('#tlNow').textContent = fmtClock(pos);
@@ -5651,10 +5653,14 @@ const player = {
   // Jump within what's converted; anywhere else restarts conversion at that point
   seekTo(target) {
     const s = state.stream;
-    if (!s.episodeId) return;
+    if (!s.episodeId && !s.file) return;
     target = Math.max(0, Math.min(target, (s.duration || target) - 5));
     if (target >= (s.offset || 0) && target <= this.availableEnd() - 3) {
       this.video().currentTime = target - (s.offset || 0);
+      this.updateTimeline();
+    } else if (s.file) {
+      // An Original export converting: as far as it has got (it runs well ahead of playing)
+      this.video().currentTime = Math.max(0, this.availableEnd() - 3);
       this.updateTimeline();
     } else {
       this.setStatus(`<span class="wait">Jumping to ${fmtClock(target)}…</span>`);
@@ -5730,7 +5736,7 @@ const player = {
     const stopping = this.stopStream();
     this.hideUpNext();
     this.clearMessage();
-    Object.assign(state.stream, { channelId, channelName: name, channelKind: kind, episodeId: null,
+    Object.assign(state.stream, { channelId, channelName: name, channelKind: kind, episodeId: null, file: null,
                                   shapeKey: channelId, stallSince: 0, stallShown: false,
                                   held: false });  // (a recording left stopped on a spot: live TV starts as usual)
     this.showTimeline(true);
@@ -6155,6 +6161,45 @@ const player = {
     if (s.hls) { s.hls.destroy(); s.hls = null; }
   },
 
+  // An export from the Downloads page (Scandy asked, 2026-12-11: Record from here's part from before
+  // Record was pressed is only in the export). A Smaller one (H.264) plays from the file as it is; an
+  // Original one (MPEG-2, Dolby Digital) is converted from the file, much faster than real time
+  async playExport(jobId, filename) {
+    this.finishEpisode();
+    this.stopStream();
+    this.dropParked();
+    this.hideUpNext();
+    this.clearMessage();
+    if (state.run) state.run = null;
+    if (dual.on) dual.stop();
+    Object.assign(state.stream, {
+      episodeId: null, channelId: null, file: jobId, fileUrl: `/downloads/${encodeURIComponent(filename)}`,
+      offset: 0, duration: 0, shapeKey: null, recoveries: 0, stallSince: 0, stallShown: false, held: false,
+      breaks: [], skippedBreaks: new Set(), dismissed: new Set(), dropouts: [], skippedDropouts: new Set(),
+      previewTimes: [], nextEp: null, programEnd: 0,
+    });
+    this.showTimeline(true);
+    this.open(filename.replace(/\.mp4$/i, ''));
+    this.setStatus('<span class="wait">Opening…</span>');
+    try {
+      const res = await api(`/api/exports/${encodeURIComponent(jobId)}/play`, { method: 'POST' });
+      if (state.stream.file !== jobId) { if (res.session_id) stopSessionById(res.session_id); return; }
+      state.stream.duration = res.length || 0;
+      if (res.direct) {
+        this.teardown();
+        pictureShape.apply(this.video(), null);
+        this.video().src = res.url;
+        this.setStatus('Export');
+        this.begin();
+      } else {
+        state.stream.sessionId = res.session_id;
+        this.start(res.stream_url, 'Export');
+      }
+    } catch (err) {
+      if (state.stream.file === jobId) this.setStatus(`<span style="color:var(--rec)">Couldn't play it: ${esc(err.message)}</span>`);
+    }
+  },
+
   // Tell the backend to kill the FFmpeg transcode (and free the tuner for live TV)
   // Resolves once the backend has the stop (callers that tune next wait for it)
   stopStream({ keepalive = false } = {}) {
@@ -6209,12 +6254,14 @@ const player = {
     if (state.stream.channelId) setTimeout(checkTuners, 1000);
     state.stream.channelId = null;
     state.stream.episodeId = null;
+    state.stream.file = null;
     if (hadEpisode) rerenderAfterProgress();
   },
 
   openInVlc() {
     if (state.stream.channelId) openVlc(`/api/live/vlc/${encodeURIComponent(state.stream.channelId)}`);
     else if (state.stream.episodeId) openVlc(`/api/episodes/${encodeURIComponent(state.stream.episodeId)}/playlist.m3u`);
+    else if (state.stream.fileUrl) window.open(state.stream.fileUrl, '_blank');
   },
 
   isOpen() { return !this.el().classList.contains('hidden'); },
@@ -6653,7 +6700,7 @@ const dual = {
     player.teardown();
     this.teardown();
     this.s = {};
-    Object.assign(state.stream, { episodeId: null, channelId: s.channelId, channelName: s.name, channelKind: s.kind, sessionId: s.sessionId, shapeKey: s.channelId });
+    Object.assign(state.stream, { episodeId: null, file: null, channelId: s.channelId, channelName: s.name, channelKind: s.kind, sessionId: s.sessionId, shapeKey: s.channelId });
     $('#playerTitle').textContent = `Live · ${s.name}`;
     this.end();
     player.start(s.url, 'Live');
@@ -6914,6 +6961,7 @@ const ACTIONS = {
     } catch (err) { toast(err.message, 'error'); }
     if (parseRoute().name === 'downloads') route();
   },
+  'export-play': el => player.playExport(el.dataset.id, el.dataset.name),
   'export-remove': async el => {
     try { await api(`/api/exports/${encodeURIComponent(el.dataset.id)}`, { method: 'DELETE' }); } catch (err) { toast(err.message, 'error'); }
     if (parseRoute().name === 'downloads') route();

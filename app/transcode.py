@@ -496,8 +496,13 @@ class TranscodeManager:
                 or bool(export_pace._tuners.get("busy")))
 
     def _build_cmd(self, input_url: str, start: int, live: bool, plan: Dict[str, Any], session_dir: Path,
-                   resume: bool = False, seek: bool = True) -> List[str]:
-        if live:
+                   resume: bool = False, seek: bool = True, local: bool = False) -> List[str]:
+        if local:
+            # A file on this PC (an export played from Downloads): converted as fast as the PC can,
+            # so a jump ahead soon has its spot ready, and FFmpeg writes the end marker itself
+            read_args = []
+            hls_args = ["-hls_list_size", "0", "-hls_playlist_type", "event", "-hls_flags", "independent_segments"]
+        elif live:
             # Keep the last LIVE_REWIND_MINUTES so live TV can be paused and rewound
             read_args = []
             hls_args = ["-hls_list_size", str(LIVE_REWIND_MINUTES * 60 // HLS_SEGMENT_SECONDS),
@@ -678,6 +683,66 @@ class TranscodeManager:
             sess.supervisor = asyncio.create_task(self._supervise(sess, input_url, start, live, plan, session_dir))
         elif ended_short:
             self._end_playlist(session_dir)  # (all there is: the player plays it and stops)
+        return f"/api/transcoded/{session_id}/playlist.m3u8"
+
+    @staticmethod
+    def probe_file(path: Path) -> Dict[str, Any]:
+        """A file's video and sound codecs ('h264', 'aac'...; '' if it has none) and its length in seconds."""
+        try:
+            err = subprocess.run([FFMPEG_PATH, "-hide_banner", "-i", str(path)], capture_output=True, text=True,
+                                 timeout=20, creationflags=NO_WINDOW, encoding="utf-8", errors="replace").stderr
+        except Exception:
+            err = ""
+        video = re.search(r"Video: (\w+)", err)
+        audio = re.search(r"Audio: (\w+)", err)
+        d = re.search(r"Duration: (\d+):(\d+):(\d+(?:\.\d+)?)", err)
+        return {"video": video.group(1) if video else "", "audio": audio.group(1) if audio else "",
+                "seconds": int(d and (int(d.group(1)) * 3600 + int(d.group(2)) * 60 + float(d.group(3))) or 0)}
+
+    async def start_file_transcode(self, session_id: str, path: Path) -> str:
+        """Convert a file on this PC for the browser player: an export in the Original format (the
+        broadcast's MPEG-2 video and Dolby Digital sound, which browsers can't play). Smaller exports
+        are H.264 and AAC already and play as they are (see /api/exports/{id}/play)."""
+        sess = self.get_session(session_id)
+        if not sess:
+            raise ValueError(f"Session {session_id} not found")
+        session_dir = TRANSCODE_DIR / session_id
+        session_dir.mkdir(exist_ok=True, parents=True)
+        playlist_output = session_dir / "playlist.m3u8"
+        plan = await asyncio.to_thread(self._video_plan, False)
+        plan = {**plan, "smooth": False, "frame_previews": False}
+        sess.claimed = False
+        sess.started_at = time.time()
+        for attempt in range(2):
+            cmd = self._build_cmd(str(path), 0, False, plan, session_dir, local=True)
+            with open(session_dir / "ffmpeg.log", "w", encoding="utf-8") as f:
+                proc = subprocess.Popen(cmd, stdout=f, stderr=subprocess.STDOUT, cwd=str(session_dir),
+                                        creationflags=NO_WINDOW, **childproc.popen_kwargs())
+            childproc.tie_to_app(proc)
+            sess.proc, sess.transcoded, sess.live = proc, True, False
+            sess.encoder = plan["encoder"]["label"]
+            ready = False
+            for _ in range(30):
+                if self._pieces(playlist_output) >= 2 or (proc.poll() == 0 and self._pieces(playlist_output)):
+                    ready = True
+                    break
+                if proc.poll() is not None:
+                    break
+                await asyncio.sleep(0.4)
+            if ready or attempt == 1 or not plan["encoder"]["hardware"]:
+                break
+            encoders.mark_failed(plan["encoder"]["name"])
+            why = self._ffmpeg_reason(session_dir)
+            print(f"[Transcode] {sess.encoder} failed for {path.name}{f' ({why})' if why else ''}; retrying on the CPU")
+            if proc.poll() is None:
+                proc.kill()
+            plan = {**plan, "encoder": encoders.cpu_fallback(plan["quality"])}
+            for old in session_dir.glob("*.ts"):
+                old.unlink(missing_ok=True)
+            playlist_output.unlink(missing_ok=True)
+        sess.captions = encoders.keeps_captions(plan["encoder"])
+        sess.input_url, sess.start, sess.plan = str(path), 0, plan
+        print(f"[Transcode] Session {session_id[:8]}: {path.name} from Downloads, {sess.encoder}")
         return f"/api/transcoded/{session_id}/playlist.m3u8"
 
     @staticmethod

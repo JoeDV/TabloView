@@ -1248,3 +1248,4 @@ label.set-row-switch:hover { background: rgba(255, 255, 255, 0.015); }
 .hidden-by-me .section-title { margin-bottom: 6px; }
 .hidden-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 16px; padding: 8px 12px; border-radius: 8px; background: var(--surface); }
 @media (max-width: 1180px) { .profile-chip span:not(.profile-badge), .profile-chip svg { display: none; } .profile-chip { justify-content: center; } }
+.dl-actions { display: flex; gap: 6px; }

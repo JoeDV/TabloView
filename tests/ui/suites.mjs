@@ -12,6 +12,25 @@ async function transcodeSessions() {
 }
 
 export const SUITES = {
+  // Downloads → Play: a finished export plays in TabloView's player, and the timeline jumps within it
+  async playexport(b, t) {
+    const done = (await api('/api/exports')).jobs.filter(j => j.status === 'completed');
+    if (!done.length) { t.skip('Play an export', 'no finished exports'); return; }
+    await b.open('#/downloads');
+    t.check('Finished exports have a Play button', await b.waitFor(`document.querySelector('[data-action="export-play"]')`, 20000));
+    await b.ev(`document.querySelector('[data-action="export-play"]').click()`);
+    t.check('It plays', await b.waitFor(`document.getElementById('video').currentTime > 2`, 45000));
+    t.check('The player is titled with the export', await b.ev(`!/\\.mp4$/i.test(document.getElementById('playerTitle').textContent) && document.getElementById('playerTitle').textContent.length > 0`));
+    const total = await b.ev(`document.getElementById('tlTotal').textContent`);
+    t.check('The timeline shows its length', total && total !== '0:00', total);
+    const half = Math.floor((await b.ev('state.stream.duration')) / 2);
+    await b.ev(`player.seekTo(${half})`); await sleep(2000);
+    const pos = await b.ev('player.position()');
+    t.check('A jump lands where asked', Math.abs(pos - half) < 15, `asked ${half}s, at ${pos}s`);
+    await b.ev(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))`); await sleep(1000);
+    t.check('Closing leaves the export mode', await b.ev(`!player.isOpen() && !state.stream.file`));
+  },
+
   // Home → Customize: turn a section off and save (1.4.1 couldn't: the server refused every layout,
   // and the page showed [object Object]). The save is faked, but checked with the server first
   async homecustomize(b, t) {
