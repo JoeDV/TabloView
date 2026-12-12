@@ -5556,7 +5556,15 @@ const player = {
   updateTimeline() {
     const s = state.stream, dur = s.duration;
     if (s.channelId) return this.updateLiveTimeline();
-    if (!dur || !(s.episodeId || s.file)) return;
+    if (!dur || !(s.episodeId || s.file)) {
+      // Its length isn't known yet (the Tablo says when the stream starts): an empty bar, not the last
+      // show's, which made a new recording look watched until it started playing
+      $('#tlPlayed').style.width = '0%';
+      $('#tlAvail').style.width = '0%';
+      $('#tlNow').textContent = '';
+      $('#tlTotal').textContent = '';
+      return;
+    }
     const pct = x => `${Math.min(100, Math.max(0, (x / dur) * 100))}%`;
     const pos = this.position();
     $('#tlNow').textContent = fmtClock(pos);

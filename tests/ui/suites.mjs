@@ -13,6 +13,18 @@ async function transcodeSessions() {
 
 export const SUITES = {
   // Downloads → Play: a finished export plays in TabloView's player, and the timeline jumps within it
+  // A recording whose length isn't known yet started with the last show's blue bar, as if watched
+  async freshbar(b, t) {
+    await b.open('#/');
+    await b.ev(`Object.assign(state.stream, { episodeId: 'old', duration: 1800, offset: 0 }); player.open('Old'); player.showTimeline(true);
+      $('#tlPlayed').style.width = '80%'; $('#tlAvail').style.width = '90%'`);
+    await b.ev(`Object.assign(state.stream, { episodeId: 'new', duration: 0, offset: 0 }); player.updateTimeline()`);
+    t.check('A new recording starts with an empty bar', await b.ev(`$('#tlPlayed').style.width === '0%' && $('#tlAvail').style.width === '0%'`));
+    await b.ev(`state.stream.duration = 3600; player.updateTimeline()`);
+    t.check('The bar draws once its length is known', await b.ev(`$('#tlTotal').textContent === '1:00:00'`), await b.ev(`$('#tlTotal').textContent`));
+    await b.ev(`player.showTimeline(false); state.stream.episodeId = null; player.el().classList.add('hidden')`);
+  },
+
   async playexport(b, t) {
     const done = (await api('/api/exports')).jobs.filter(j => j.status === 'completed');
     if (!done.length) { t.skip('Play an export', 'no finished exports'); return; }
