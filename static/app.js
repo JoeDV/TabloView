@@ -5083,7 +5083,9 @@ const player = {
       dropouts: sameEpisode ? state.stream.dropouts : [], skippedDropouts: sameEpisode ? state.stream.skippedDropouts : new Set(),
       episodeId: id, channelId: null, file: null, offset: reuse ? reuse.offset : start,
       shapeKey: ep ? ep.channel_identifier || ep.channel_name || null : null, shapeName: ep ? ep.channel_name : '',
-      duration: ep ? ep.length || ep.actual_duration || ep.duration || 0 : 0,
+      // (a jump within a recording that isn't on this page keeps the length its first start learned:
+      // skipping an opening break from Home emptied the bar and its marks)
+      duration: (ep ? ep.length || ep.actual_duration || ep.duration || 0 : 0) || (sameEpisode ? state.stream.duration : 0),
       lastSaved: start, markedWatched: false,
       held: sameEpisode && typeof mode === 'number' ? !!state.stream.held : false,  // (a jump past what's converted)
       // The show itself ends here; the recording runs on a little past it
@@ -5125,7 +5127,9 @@ const player = {
       state.stream.sessionId = res.session_id;
       state.stream.captionsInVideo = res.captions !== false;
       // Its length as the Tablo has it now (a game recorded past the guide's end, Scandy 2026-12-05)
-      if (res.length) state.stream.duration = res.length;
+      // (and the break marks, which can't be placed without it: started from Home, the marks stayed
+      // off the bar for the whole recording)
+      if (res.length) { state.stream.duration = res.length; this.drawBreaks(); }
       // A recording still in progress starts at the Tablo's piece the point falls in, a few seconds
       // before it: the bar goes by where it really starts, and playing starts at the point
       if (!reuse && typeof res.start === 'number' && res.start <= start) state.stream.offset = res.start;

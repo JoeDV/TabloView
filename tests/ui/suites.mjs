@@ -25,6 +25,30 @@ export const SUITES = {
     await b.ev(`player.showTimeline(false); state.stream.episodeId = null; player.el().classList.add('hidden')`);
   },
 
+  // Started from Home (its length not known yet), a recording got no commercial marks at all
+  async homebreaks(b, t) {
+    const withBreaks = [];
+    for (const s of (await api('/api/shows')).shows) {
+      for (const e of (await api(`/api/shows/episodes?show_id=${encodeURIComponent(s.id)}`)).episodes) {
+        if (e.recording_state !== 'finished') continue;
+        const c = await api(`/api/episodes/${encodeURIComponent(e.id)}/commercials`);
+        if ((c.breaks || []).length) { withBreaks.push([e.id, c.breaks.length]); break; }
+      }
+      if (withBreaks.length) break;
+    }
+    if (!withBreaks.length) return t.skip('Break marks from Home', 'no recording with breaks found');
+    const [id, n] = withBreaks[0];
+    await b.open('#/');
+    await b.ev(`state.episodes = []; player.playEpisode(${JSON.stringify(id)}, 'start')`);
+    await b.waitFor(`document.getElementById('video').currentTime > 1`, 60000);
+    // (a break at the very start is skipped, which starts the stream again a few seconds in)
+    await sleep(2500);
+    await b.waitFor(`state.stream.sessionId && document.getElementById('video').currentTime > 0.5`, 60000);
+    const marks = await b.ev(`document.querySelectorAll('#tlBreaks span').length`);
+    t.check("Started from Home, the breaks are marked on the bar", marks === n, `${id}: ${marks} of ${n}, length ${await b.ev("state.stream.duration")}`);
+    await b.ev('player.close()'); await sleep(1500);
+  },
+
   async playexport(b, t) {
     const done = (await api('/api/exports')).jobs.filter(j => j.status === 'completed');
     if (!done.length) { t.skip('Play an export', 'no finished exports'); return; }
