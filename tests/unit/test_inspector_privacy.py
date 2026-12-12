@@ -49,6 +49,17 @@ class InspectorPrivacyTests(unittest.TestCase):
         self.assertEqual(out["tabloview"]["edition"], "source")
         self.assertTrue(out["tabloview"]["os"])
 
+    def test_checks_the_guide(self):
+        """A Legacy Tablo without the guide subscription showed no guide in TabloView: the inspector
+        says what the Tablo's guide holds and what TabloView last read from it."""
+        from app.database import init_db
+        init_db()
+        out = json.loads(self.run_inspector(mock.AsyncMock(return_value=httpx.Response(200, json=[]))))
+        paths = [p["path"] for p in out["probes"] if p["target"] == "local"]
+        for path in ("/server/guide/status?lh", "/guide/series", "/guide/airings"):
+            self.assertIn(path, paths)
+        self.assertEqual(set(out["tabloview_guide"]), {"last_sync", "airings", "upcoming"})
+
     def test_tokens_are_masked_in_errors_that_repeat_the_url(self):
         url = f"https://lighthousetv.ewscloud.com/api/v2/account/{LIGHTHOUSE}/guide/channels/"
         out = self.run_inspector(mock.AsyncMock(side_effect=httpx.ConnectError(f"Couldn't reach {url} with {ACCOUNT}")))

@@ -2,11 +2,13 @@
 
 import platform
 import time
+from datetime import datetime, timezone
 import httpx
 from fastapi import APIRouter, Request
 from typing import Dict, Any
 
 from ..config import APP_VERSION, IS_PACKAGED, IS_STORE
+from ..database import get_connection, get_sync_meta
 from ..tablo_client import tablo_manager
 from .system import _only_this_pc
 
@@ -25,6 +27,18 @@ def _hide_tokens(text: str, *secrets: str) -> str:
         if secret:
             text = text.replace(secret, mask(secret))
     return text
+
+
+def _saved_guide() -> Dict[str, Any]:
+    """What TabloView last read from the Tablo's guide: when, and how many airings (and still to come)."""
+    try:
+        now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M")
+        with get_connection() as conn:
+            total = conn.execute("SELECT COUNT(*) FROM guide_airings").fetchone()[0]
+            ahead = conn.execute("SELECT COUNT(*) FROM guide_airings WHERE air_datetime >= ?", (now,)).fetchone()[0]
+        return {"last_sync": get_sync_meta("last_guide_sync"), "airings": total, "upcoming": ahead}
+    except Exception as e:
+        return {"error": str(e)}
 
 
 @router.get("/endpoints")
@@ -48,6 +62,11 @@ async def probe_endpoints(request: Request):
         ("GET", "/recordings/movies"),
         ("GET", "/recordings/sports"),
         ("GET", "/guide/channels"),
+        # The guide on the Tablo, which TabloView reads: when it last updated and how far ahead it goes
+        # (a Legacy Tablo without the guide subscription may have none), and how many shows and airings
+        ("GET", "/server/guide/status?lh"),
+        ("GET", "/guide/series"),
+        ("GET", "/guide/airings"),
     ]
 
     results: Dict[str, Any] = {
@@ -63,6 +82,7 @@ async def probe_endpoints(request: Request):
             "local_url": dev.local_url,
             "client_id": mask(dev.client_id)
         },
+        "tabloview_guide": _saved_guide(),
         "probes": []
     }
 
