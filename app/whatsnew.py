@@ -13,6 +13,15 @@ from .settings import load_settings, save_settings
 
 # Newest first. Keep in step with packaging/release-notes.txt and the Store listing's "What's new".
 NOTES: Dict[str, List[str]] = {
+    "1.5.2": [
+        "Downloads has a Play button: a finished export plays in TabloView's player, with skipping and the bar as for a recording. An MP4 plays straight away; an Original export is converted as it plays.",
+        "Deleting the last recording of a show takes you back to where you came from (Home or the Library) instead of leaving you on an empty page. Opening a show with no recordings still shows its page.",
+        "Settings → API inspector also checks the guide on your Tablo (when it last updated and how much it holds) and what TabloView last read from it, to help when the guide is missing.",
+        "On a Mac, converting with the graphics chip leaves the captions out of the picture, so live TV no longer falls back to the slower CPU.",
+        "Fixed: starting a recording showed the last show's progress on the bar for a moment, so it looked already watched. The bar now starts empty.",
+        "Fixed: a recording started from Home didn't show its commercial breaks on the bar until it had played for a while.",
+        "Fixed: on Windows, a phone, TV or browser dropping its connection at the wrong moment could leave TabloView running but no longer answering until it was restarted.",
+    ],
     "1.5.1": [
         "Find commercials in every show: one switch in Settings → Commercials & dropouts searches every new recording once it has finished, new series included. Older recordings are searched only for shows you turn on yourself, and turning a show's switch off leaves it out.",
         "Record from here: on live TV you've rewound, Record asks whether to record from where you are. Your Tablo can only record from now, so TabloView keeps the part you went back over and, once the recording has finished, puts both together in one MP4 in your export folder. The recording in your Library still starts from now.",
