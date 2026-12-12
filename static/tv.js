@@ -378,6 +378,14 @@ function renderShow(id) {
   const d = state.shows[id];
   const show = d.show || {};
   const all = remember(d.episodes || []);
+  const justDeleted = !!state.leaveIfEmpty && state.leaveIfEmpty.id === id && Date.now() - state.leaveIfEmpty.at < 5000;
+  state.leaveIfEmpty = null;
+  if (!all.length && justDeleted) {
+    // Its last recording was just deleted here: back where you came from (Home, the Library), not
+    // an empty show page. (Opening a show with nothing in it still shows it.)
+    if (history.length > 1) history.back(); else location.replace('#/library');
+    return;
+  }
   const seasons = [...new Set(all.map(seasonOf))].sort((a, b) => a - b);
   // Opening a show the first time: start at the first one not watched yet, not the oldest
   const firstNew = all.find(e => e.status !== 'Watched' && e.recording_state !== 'recording');
@@ -538,6 +546,7 @@ async function deleteWatched(id, n) {
   try {
     const res = await api(`/api/shows/delete_watched?show_id=${encodeURIComponent(id)}${how === 'everyone' ? '&everyone=true' : ''}`, { method: 'POST' });
     (res.deleted_ids || []).forEach(x => state.eps.delete(x));
+    state.leaveIfEmpty = { id, at: Date.now() };
     await showShow(id);
     if (res.errors && res.errors.length) await choose(`${res.errors.length} couldn't be deleted`, res.errors[0], [{ label: 'OK', value: 1 }]);
   } catch (err) {
@@ -599,6 +608,7 @@ async function episodeAction(act, id) {
       if (!how) return;
       await api(`/api/episodes/${encodeURIComponent(id)}${how === 'everyone' ? '?everyone=true' : ''}`, { method: 'DELETE' });
       state.eps.delete(id);
+      state.leaveIfEmpty = { id: e.show_id, at: Date.now() };  // (back on the show's page: left too if that was its last)
       history.back();
       return;
     }

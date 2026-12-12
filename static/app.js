@@ -892,6 +892,9 @@ function route() {
   if (r.name === 'device') { location.replace(location.hash.replace('#/device', '#/settings')); return; }
   if (!signedOut && r.name === 'welcome' && !state.pickingDevice) { location.replace('#/'); return; }
 
+  // The page before this one, for leaving a show once its last recording is deleted
+  if (location.hash !== state.hereHash) { state.cameFrom = state.hereHash || null; state.hereHash = location.hash; }
+
   const token = ++routeToken;
   pageTimers.forEach(t => clearInterval(t));
   pageTimers = [];
@@ -2194,7 +2197,13 @@ async function deleteWatched() {
 function afterEpisodeChange() {
   state.shows = null;
   loadStorage();
-  if (!state.episodes.length && parseRoute().name !== 'series') { location.hash = '#/library'; return; }
+  if (!state.episodes.length && parseRoute().name !== 'series') {
+    // Nothing left of the show: back where you came from (Home, the Library, a search), as its
+    // Back button does; the Library when the show page was opened directly
+    const from = state.cameFrom;
+    if (from && from.split('?')[0] !== location.hash.split('?')[0]) history.back(); else location.replace('#/library');
+    return;
+  }
   const scroll = view().scrollTop;
   renderShowPage();
   view().scrollTop = scroll;

@@ -49,6 +49,41 @@ export const SUITES = {
     await b.ev('player.close()'); await sleep(1500);
   },
 
+  // Deleting a show's last recording goes back where you came from, not to an empty show page
+  async lastdelete(b, t) {
+    const show = (await api('/api/shows')).shows[0];
+    if (!show) return t.skip('Leaving an emptied show', 'no recordings');
+    const page = `#/show/${encodeURIComponent(show.id)}`;
+    const emptied = async () => { await b.ev(`state.episodes = []; afterEpisodeChange()`); await sleep(800); return b.ev('location.hash'); };
+    for (const from of ['#/', '#/library']) {
+      await b.open(from);
+      await b.go(page, `document.querySelector('.ep-row')`);
+      const at = await emptied();
+      t.check(`From ${from === '#/' ? 'Home' : 'the Library'}, it goes back there`, at === from || (from === '#/' && at === ''), at);
+    }
+    await b.open(page);
+    await b.waitFor(`document.querySelector('.ep-row')`);
+    t.check('Opened directly, it goes to the Library', (await emptied()) === '#/library');
+    // TV view: the show's page, once it has nothing left
+    await b.send('Page.navigate', { url: `${BASE}/tv#/library` });
+    await b.waitFor(`document.querySelector('.tile')`, 30000);
+    await b.ev(`location.hash = ${JSON.stringify(page)}`);
+    await b.waitFor(`document.querySelector('.ep, .ep-row, [data-act="ep"]') || /${show.title.replace(/[^\w ]/g, '.')}/.test(document.body.textContent)`, 20000);
+    await sleep(800);
+    await b.ev(`window.__fake['/api/shows/episodes'] = real => ({ ...real, episodes: [] }); showShow(${JSON.stringify(show.id)})`);
+    await sleep(1500);
+    t.check('TV: an empty show page you open stays open', (await b.ev('location.hash')) === page, await b.ev('location.hash'));
+    await b.ev(`state.leaveIfEmpty = { id: ${JSON.stringify(show.id)}, at: Date.now() }; showShow(${JSON.stringify(show.id)})`);
+    await sleep(1500);
+    t.check('TV: after deleting its last recording, it goes back to the Library', (await b.ev('location.hash')) === '#/library', await b.ev('location.hash'));
+    // PC: an empty show page you open stays open too
+    await b.send('Page.navigate', { url: `${BASE}/#/library` });
+    await b.waitFor(`typeof state !== 'undefined' && document.querySelector('#libGrid .media-card')`, 30000);
+    await b.ev(`window.__fake['/api/shows/episodes'] = real => ({ ...real, episodes: [] }); location.hash = ${JSON.stringify(page)}`);
+    await sleep(2500);
+    t.check('PC: an empty show page you open stays open', (await b.ev('location.hash')) === page, await b.ev('location.hash'));
+  },
+
   async playexport(b, t) {
     const done = (await api('/api/exports')).jobs.filter(j => j.status === 'completed');
     if (!done.length) { t.skip('Play an export', 'no finished exports'); return; }
