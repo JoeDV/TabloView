@@ -17,6 +17,9 @@ from .config import (
     APP_NAME, APP_VERSION, BASE_DIR, RESOURCE_DIR, STATIC_DIR, TRANSCODE_DIR, DOWNLOADS_DIR, IMAGE_CACHE_DIR, HOST, PORT,
 )
 from . import autoexport, background, commercials, container, dropouts, encoders, export_pace, lanauth, netcheck, profiles, redact, streaming, whatsnew
+from . import winaccept
+
+winaccept.install()  # Windows: a client dropping before it's accepted no longer stops TabloView answering
 from .settings import exports_dir
 from .database import get_export_jobs, fail_interrupted_exports
 from .database import init_db

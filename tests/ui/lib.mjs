@@ -86,7 +86,7 @@ async function startBrowser() {
   const port = await freePort();
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'tabloview-ui-'));
   const proc = spawn(exe, ['--headless=new', `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`,
-    '--no-first-run', '--hide-scrollbars', '--autoplay-policy=no-user-gesture-required', 'about:blank'], { stdio: 'ignore' });
+    '--no-first-run', '--hide-scrollbars', '--autoplay-policy=no-user-gesture-required', '--mute-audio', 'about:blank'], { stdio: 'ignore' });
   for (let i = 0; i < 160; i++) {
     try {
       const page = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find(t => t.type === 'page');
