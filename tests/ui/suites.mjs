@@ -25,6 +25,32 @@ export const SUITES = {
     await b.ev(`player.showTimeline(false); state.stream.episodeId = null; player.el().classList.add('hidden')`);
   },
 
+  // 1.5.2: starting a recording while another had played drew the old one's place on the new bar
+  // (its length is known from the show page straight away, the player still had the old position)
+  async loadingbar(b, t) {
+    let show = null, eps = [];
+    for (const s of (await api('/api/shows')).shows) {
+      eps = (await api(`/api/shows/episodes?show_id=${encodeURIComponent(s.id)}`)).episodes
+        .filter(e => e.recording_state === 'finished' && (e.length || e.duration) > 600);
+      if (eps.length >= 2) { show = s; break; }
+    }
+    if (!show) return t.skip('The bar while a recording loads', 'no show with two finished recordings');
+    await b.open(`#/show/${encodeURIComponent(show.id)}`);
+    await b.waitFor(`state.episodes && state.episodes.length >= 2`, 20000);
+    await b.ev(`player.playEpisode(${JSON.stringify(eps[0].id)}, 120)`);
+    await b.waitFor(`document.getElementById('video').currentTime > 4`, 60000);
+    // The next one, from its beginning: watch the bar until its stream takes over the player
+    await b.ev(`window.__widest = 0; window.__old = state.stream.hls; player.playEpisode(${JSON.stringify(eps[1].id)}, 'start');
+      window.__watch = setInterval(() => { if (state.stream.hls === window.__old) { player.updateTimeline();
+        window.__widest = Math.max(window.__widest, parseFloat($('#tlPlayed').style.width) || 0); } }, 50)`);
+    await b.waitFor(`state.stream.hls && state.stream.hls !== window.__old`, 60000);
+    const widest = await b.ev(`clearInterval(window.__watch); window.__widest`);
+    const startPct = await b.ev(`((state.stream.offset || 0) / state.stream.duration) * 100`);
+    t.check("While a recording loads, the bar shows only where it starts", widest <= startPct + 0.5,
+      `widest ${widest.toFixed(2)}%, start ${startPct.toFixed(2)}%`);
+    await b.ev('player.close()'); await sleep(1500);
+  },
+
   // Started from Home (its length not known yet), a recording got no commercial marks at all
   async homebreaks(b, t) {
     const withBreaks = [];

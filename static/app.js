@@ -5091,6 +5091,9 @@ const player = {
       dismissed: sameEpisode && state.stream.dismissed ? state.stream.dismissed : new Set(),
       dropouts: sameEpisode ? state.stream.dropouts : [], skippedDropouts: sameEpisode ? state.stream.skippedDropouts : new Set(),
       episodeId: id, channelId: null, file: null, offset: reuse ? reuse.offset : start,
+      // Until the new stream takes over the player, it still has the last show's place in it, which
+      // drew the bar as if this one had been watched (start() clears this)
+      loading: true,
       shapeKey: ep ? ep.channel_identifier || ep.channel_name || null : null, shapeName: ep ? ep.channel_name : '',
       // (a jump within a recording that isn't on this page keeps the length its first start learned:
       // skipping an opening break from Home emptied the bar and its marks)
@@ -5434,6 +5437,7 @@ const player = {
   // Seconds of the recording already converted and playable without restarting
   availableEnd() {
     const v = this.video();
+    if (state.stream.loading) return state.stream.offset || 0;
     let end = 0;
     if (v.seekable && v.seekable.length) end = v.seekable.end(v.seekable.length - 1);
     if (v.buffered && v.buffered.length) end = Math.max(end, v.buffered.end(v.buffered.length - 1));
@@ -5729,6 +5733,7 @@ const player = {
 
   // Position in the recording (the stream may have started at a resume point)
   position() {
+    if (state.stream.loading) return Math.floor(state.stream.offset || 0);
     return Math.floor((state.stream.offset || 0) + (this.video().currentTime || 0));
   },
 
@@ -6100,10 +6105,11 @@ const player = {
 
   // Pre-buffer to the target before playing, then report buffer health. at: seconds into the stream to
   // start from (a stream set aside, played again where a jump landed)
-  start(url, label, at = 0, startBuffer = null) {
+  start(url, label, at = null, startBuffer = null) {
     const video = this.video();
     const target = startBuffer || state.bufferTarget;
     this.teardown();
+    state.stream.loading = false;  // (the old stream is gone: the player's place is this one's now)
     pictureShape.apply(video, state.stream.shapeKey);
 
     if (window.Hls && Hls.isSupported()) {
@@ -6111,7 +6117,9 @@ const player = {
         enableWorker: true, lowLatencyMode: false, backBufferLength: 90,
         maxBufferLength: 60, maxMaxBufferLength: 180, maxBufferSize: 80 * 1000 * 1000,
         startFragPrefetch: true, maxBufferHole: 0.5, highBufferWatchdogPeriod: 2,
-        ...(at > 0 ? { startPosition: at } : {}),
+        // (0 too: jumping back to where a stream set aside began played from the end of what it had
+        // converted, as no start point does for a stream still growing; live TV gives none)
+        ...(at !== null ? { startPosition: Math.max(0, at) } : {}),
       });
       let started = false;
       const check = () => {
@@ -6151,7 +6159,7 @@ const player = {
       state.stream.hls = hls;
     } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
       video.src = url;
-      if (at > 0) video.addEventListener('loadedmetadata', () => { video.currentTime = at; }, { once: true });
+      if (at !== null && at > 0) video.addEventListener('loadedmetadata', () => { video.currentTime = at; }, { once: true });
       this.begin();
     } else {
       // e.g. Firefox on Fedora, which leaves out H.264 unless a codec package is added
@@ -6195,7 +6203,7 @@ const player = {
     if (dual.on) dual.stop();
     Object.assign(state.stream, {
       episodeId: null, channelId: null, file: jobId, fileUrl: `/downloads/${encodeURIComponent(filename)}`,
-      offset: 0, duration: 0, shapeKey: null, recoveries: 0, stallSince: 0, stallShown: false, held: false,
+      offset: 0, duration: 0, shapeKey: null, recoveries: 0, stallSince: 0, stallShown: false, held: false, loading: false,
       breaks: [], skippedBreaks: new Set(), dismissed: new Set(), dropouts: [], skippedDropouts: new Set(),
       previewTimes: [], nextEp: null, programEnd: 0,
     });
