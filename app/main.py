@@ -20,7 +20,7 @@ from . import autoexport, background, commercials, container, dropouts, encoders
 from . import winaccept
 
 winaccept.install()  # Windows: a client dropping before it's accepted no longer stops TabloView answering
-from .settings import exports_dir
+from .settings import exports_dir, load_settings
 from .database import get_export_jobs, fail_interrupted_exports
 from .database import init_db
 from .tablo_client import tablo_manager
@@ -81,9 +81,18 @@ async def lifespan(app: FastAPI):
     from_here = asyncio.create_task(record_from_here.worker_loop())
     from . import tuner
     await tuner.start()  # the HDHomeRun-style tuner for Plex and the others, if turned on
+    # tabloview.local for other devices, when network access is on (app/mdns.py)
+    if lanauth.network_access_on():
+        from . import mdns
+        from .routes.system import _lan_ip
+        runtime = getattr(app.state, "runtime", None) or {}
+        mdns.start(runtime.get("port") or mdns.port_from_args(default=int(load_settings().get("port") or 7070)),
+                   _lan_ip, lanauth.own_addresses)
 
     yield
 
+    from . import mdns
+    await asyncio.to_thread(mdns.stop)
     reminder_check.cancel()
     from_here.cancel()
     await tuner.stop()
@@ -146,7 +155,8 @@ async def tablo_not_answering(request: Request, exc: httpx.TransportError):
     return JSONResponse(status_code=503, content={"detail": tablo_manager.UNREACHABLE_MESSAGE})
 
 _PC_NAME = socket.gethostname().lower()
-_LOCAL_NAMES = {"localhost", _PC_NAME, f"{_PC_NAME}.local"}
+# tabloview.local: the name TabloView answers for itself on the home network (app/mdns.py)
+_LOCAL_NAMES = {"localhost", _PC_NAME, f"{_PC_NAME}.local", "tabloview.local"}
 # Tailscale's full name for this PC ("hplaptop.tailc0c2e.ts.net"), for a phone or laptop away from
 # home on the owner's tailnet. Only names under ts.net, which Tailscale's DNS answers, so a
 # DNS-rebinding page can't point one at this PC; and only this PC's own (Tailscale's name for it can

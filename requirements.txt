@@ -16,3 +16,5 @@ certifi>=2026.10.19
 # official package for the call, and Pillow to lay the preview pictures out on sheets
 anthropic>=2.3.0,<3
 pillow>=11,<14
+# tabloview.local for other devices on the home network (app/mdns.py)
+zeroconf>=0.154.1,<1

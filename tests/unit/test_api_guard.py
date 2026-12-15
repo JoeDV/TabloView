@@ -43,7 +43,8 @@ class ApiGuardTests(unittest.TestCase):
     def test_foreign_host_is_rejected(self):
         # A DNS-rebinding page reaches the server under a foreign name
         self.assertEqual(self.client.get("/api/system/info", headers={"Host": "evil.example.com"}).status_code, 403)
-        for ok_host in ("localhost:7070", "192.168.1.50:7070", "[::1]:7070"):
+        self.assertEqual(self.client.get("/api/system/info", headers={"Host": "tabloview.local.evil.com"}).status_code, 403)
+        for ok_host in ("localhost:7070", "192.168.1.50:7070", "[::1]:7070", "tabloview.local:7070", "TabloView.local"):
             self.assertEqual(self.client.get("/api/system/info", headers={"Host": ok_host}).status_code, 200, ok_host)
 
     def test_this_pcs_tailscale_name_is_accepted(self):

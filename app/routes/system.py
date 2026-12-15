@@ -19,7 +19,7 @@ from pydantic import BaseModel, Field
 from ..config import APP_NAME, APP_VERSION, IS_PACKAGED, IS_STORE, FFMPEG_PATH, HOME_DIR, DOWNLOADS_DIR, real_home_dir
 from ..settings import load_settings, save_settings, exports_dir
 from ..updates import check_for_update
-from .. import background, backup, commercials, dropouts, encoders, lanauth, netcheck, notifications, presence, startup, whatsnew
+from .. import background, backup, commercials, dropouts, encoders, lanauth, mdns, netcheck, notifications, presence, startup, whatsnew
 from ..tablo_client import tablo_manager
 from ..sync_service import sync_service
 from ..database import get_sync_meta, get_export_jobs, delete_export_job, get_storage_by_show
@@ -129,6 +129,8 @@ async def system_info(request: Request):
         "ffmpeg_version": await asyncio.to_thread(ffmpeg_version),
         "listening_on_network": host not in ("127.0.0.1", "localhost") if host else None,
         "network_url": f"http://{lan_ip}:{port}" if lan_ip and port else None,
+        # http://tabloview.local:7070, while TabloView answers for that name (app/mdns.py)
+        "local_name_url": f"http://{mdns.name()}:{port}" if mdns.name() and port else None,
         "lan_pin_set": lanauth.pin_set(),
         "data_dir": str(real_home_dir()),
         "downloads_dir": str(exports_dir()),

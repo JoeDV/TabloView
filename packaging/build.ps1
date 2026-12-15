@@ -17,7 +17,10 @@ if (-not (Test-Path $Py)) {
 # The exact versions in packaging\requirements-build.txt, so every build has what was tested (the app's
 # packages plus PyInstaller, pystray and Pillow for the tray, and winrt-* for the Store package's Start
 # with Windows and updates). To update them, see that file.
-& $Py -m pip install -q -r requirements.txt -r packaging\requirements-build.txt
+# zeroconf (tabloview.local) without its compiled modules: Smart App Control blocked them on a test PC
+# ("An Application Control policy has blocked this file"); the pure-Python version does the same
+$env:SKIP_CYTHON = '1'
+& $Py -m pip install -q --no-binary zeroconf -r requirements.txt -r packaging\requirements-build.txt
 if ($LASTEXITCODE -ne 0) { throw 'pip install failed' }
 
 # 1b. Unit tests must pass before anything is packaged (they use a throwaway data folder)
