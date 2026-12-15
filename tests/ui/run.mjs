@@ -1,4 +1,4 @@
-// Runs the browser test suites against a running TabloView (default http://localhost:7070).
+// Runs the browser test suites against a running TabloView (default http://127.0.0.1:7070).
 //   node tests/ui/run.mjs                 all suites
 //   node tests/ui/run.mjs live resume     just these
 // Set TABLOVIEW_URL to test another address. Exit code 1 if anything fails.

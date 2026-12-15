@@ -4,6 +4,14 @@
 // button works too. The Guide, series scheduling, settings and exports stay on the PC page. Uses the
 // same API and streams as the PC page.
 
+// hls.min.js (609 KB, only for playing) loads deferred, so pages draw without waiting for it. Deferred
+// scripts have all run by DOMContentLoaded: playback started before then (a link straight to a
+// recording, answered quickly) waits for it
+const hlsLoaded = document.readyState === 'loading'
+  ? new Promise(r => document.addEventListener('DOMContentLoaded', r, { once: true })) : Promise.resolve();
+let hlsReady = document.readyState !== 'loading';
+hlsLoaded.then(() => { hlsReady = true; });
+
 const $ = sel => document.querySelector(sel);
 const API_HEADERS = { 'Content-Type': 'application/json', 'X-TabloView': '1' };
 // Live TV: this page's viewer id for each of its streams. TabloView shares a channel's stream
@@ -201,7 +209,17 @@ function failed(err, tab) {
 }
 
 const progressBar = (pos, dur) => (pos > 30 && dur ? `<div class="progress"><div style="width:${Math.min(100, (pos / dur) * 100)}%"></div></div>` : '');
-const art = url => (url ? `style="background-image:url('${esc(url)}')"` : '');
+// Tiles get pictures as 640-wide copies, quicker for a TV stick to load and decode: the Tablo's are
+// 1920x1080 (app/images.py); the guide's, from Tablo's picture server, were asked for at 1280x720 or
+// full size (a poster was 3 MB) and it makes smaller ones itself. full: a show's page, screen-wide
+const GUIDE_ART = /^(https:\/\/lighthousetv-cdn\.ewscloud\.com\/(?:\d+\/)?assets\/p\d+_[^/?]+\.jpg)(?:\?(.*))?$/;
+function smallArt(url) {
+  if (url.startsWith('/api/images/')) return `${url}${url.includes('?') ? '&' : '?'}w=640`;
+  const m = GUIDE_ART.exec(url);
+  const w = m && Number(new URLSearchParams(m[2] || '').get('w')) || 0;
+  return m && (!w || w > 640) ? `${m[1]}?w=640&h=360&resized=true` : url;
+}
+const art = (url, full = false) => (url ? `style="background-image:url('${esc(full ? url : smallArt(url))}')"` : '');
 
 const epLine = e => [fmt.se(e.season_number, e.episode_number), e.title && e.title !== e.show_title ? e.title : ''].filter(Boolean).join(' · ');
 // How long a recording is: what was recorded, or while it's recording, the time it's set to record
@@ -397,7 +415,7 @@ function renderShow(id) {
   const unwatched = all.filter(e => e.status !== 'Watched').length;
   // Watched ones can go in one press (protected recordings are kept), as on the PC
   const deletable = all.filter(e => e.status === 'Watched' && !e.protected).length;
-  setScreen(`<div class="show-head" ${art(show.backdrop_url || show.cover_url)}>
+  setScreen(`<div class="show-head" ${art(show.backdrop_url || show.cover_url, true)}>
       <h1>${esc(d.show_title || show.title || '')}</h1>
       <div class="dim">${all.length === 1 ? '1 recording' : `${all.length} recordings`}${unwatched ? ` · ${unwatched} not watched` : ''}${scheduleNote(d.show_title || show.title, show.category)}</div>
       ${show.description ? `<p class="desc">${esc(show.description)}</p>` : ''}
@@ -581,7 +599,7 @@ async function showEpisode(id) {
           ${btn('delete', 'Delete')}
         </div>
       </div>
-      <div class="detail-art" ${art(e.snapshot_url || e.backdrop_url || e.cover_url)}>${progressBar(watched ? 0 : e.position, e.duration)}</div>
+      <div class="detail-art" ${art(e.snapshot_url || e.backdrop_url || e.cover_url, true)}>${progressBar(watched ? 0 : e.position, e.duration)}</div>
     </div>`, '#/library');
 }
 
@@ -1897,6 +1915,7 @@ const player = {
 
   // at: seconds into the stream to start from (a stream set aside, played again where a skip landed)
   attach(url, at = 0) {
+    if (!hlsReady) { hlsLoaded.then(() => this.attach(url, at)); return; }
     const video = this.video();
     this.teardown();
     applyShape(video, this.s.shapeKey);

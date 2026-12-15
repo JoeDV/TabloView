@@ -80,7 +80,7 @@ powershell -ExecutionPolicy Bypass -File tests\run-tests.ps1
 ```
 
 - **Unit tests** (`tests/unit`, Python `unittest`): conflicts, commercial detection, cleanup and re-recording rules, the guide sync, the PIN, update checks, database logic and the API's security guard. They run against a throwaway data folder and never contact a Tablo. The installer build runs them first and stops if any fail.
-- **Browser tests** (`tests/ui`, Node + headless Chrome or Edge): every page and most features, against a running TabloView that's signed in (default http://localhost:7070; set `TABLOVIEW_URL` for another address). They adapt to whatever is on your Tablo, and every change (deletes, recording rules, skips, progress, settings) is faked inside the test browser; the only real requests are page loads and playing recordings. Live TV is tuned for real only when `TABLOVIEW_ALLOW_TUNE=1` is set. Run one suite with `node tests/ui/run.mjs controls`.
+- **Browser tests** (`tests/ui`, Node + headless Chrome or Edge): every page and most features, against a running TabloView that's signed in (default http://127.0.0.1:7070; set `TABLOVIEW_URL` for another address). They adapt to whatever is on your Tablo, and every change (deletes, recording rules, skips, progress, settings) is faked inside the test browser; the only real requests are page loads and playing recordings. Live TV is tuned for real only when `TABLOVIEW_ALLOW_TUNE=1` is set. Run one suite with `node tests/ui/run.mjs controls`.
 
 ## Building
 

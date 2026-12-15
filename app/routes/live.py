@@ -16,6 +16,7 @@ from ..tablo_client import tablo_manager
 from ..transcode import transcode_manager
 from ..netcheck import away_from_home
 from .. import lanauth
+from ..fastjson import json_response
 from ..database import airing_on_now, get_live_airings_for_channels, get_epg_schedule, get_upcoming_recordings
 from ..schedule_check import live_tv_check
 from ..settings import load_settings
@@ -789,6 +790,11 @@ async def get_live_epg(
     kind: str = Query("all", description="all, ota, fast")
 ):
     """Return live EPG grid schedule with channels and timeline airings."""
+    return await json_response(await live_epg(hours, start_iso, kind))
+
+
+async def live_epg(hours: int = 6, start_iso: Optional[str] = None, kind: str = "all") -> Dict[str, Any]:
+    """The guide's channels and their airings for the window (Live TV, the Guide, the tuner for Plex)."""
     if not tablo_manager.is_authenticated:
         raise HTTPException(status_code=400, detail="Tablo device not connected")
 
@@ -812,13 +818,18 @@ async def get_live_epg(
     # 3 & 4. Local OTA channel details and cloud channel lineup, fetched concurrently
     include_ott = kind in ("all", "fast")
     # The Tablo's channel list only changes with a channel scan: kept for an hour (ota_map_cached)
-    local_ota_map, raw_channels, favourites = await asyncio.gather(
-        ota_map_cached(),
+    # (and the tuners, for the Recording badges, asked at the same time rather than after)
+    ota_task = asyncio.ensure_future(ota_map_cached())
+
+    async def recording() -> set:
+        return await recording_channel_identifiers(await ota_task)
+
+    local_ota_map, raw_channels, favourites, recording_now = await asyncio.gather(
+        ota_task,
         fetch_cloud_channels(client, include_ott),
         fetch_favourites(client),
+        recording(),
     )
-
-    recording_now = await recording_channel_identifiers(local_ota_map)
     from ..streaming import scheduled_airing_ids
     scheduled_streaming = await scheduled_airing_ids() if include_ott else set()
     now_utc = datetime.now(timezone.utc)

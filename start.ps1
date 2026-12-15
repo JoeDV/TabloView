@@ -12,6 +12,6 @@ if (-not (Test-Path .venv\Scripts\python.exe)) {
     if ($LASTEXITCODE -ne 0) { Write-Host "Couldn't install TabloView's packages." -ForegroundColor Red; Remove-Item -Recurse -Force .venv; exit 1 }
 }
 
-Write-Host "TabloView is starting at http://localhost:7070  (press Ctrl+C to stop)" -ForegroundColor Green
-Start-Job { Start-Sleep 3; Start-Process "http://localhost:7070" } | Out-Null
+Write-Host "TabloView is starting at http://127.0.0.1:7070  (press Ctrl+C to stop)" -ForegroundColor Green
+Start-Job { Start-Sleep 3; Start-Process "http://127.0.0.1:7070" } | Out-Null
 .venv\Scripts\python -m uvicorn app.main:app --host 127.0.0.1 --port 7070

@@ -6,7 +6,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 
-export const BASE = process.env.TABLOVIEW_URL || 'http://localhost:7070';
+export const BASE = process.env.TABLOVIEW_URL || 'http://127.0.0.1:7070';
 export const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 const BROWSERS = [

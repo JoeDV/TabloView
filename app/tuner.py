@@ -75,11 +75,11 @@ async def lineup() -> List[Dict[str, Any]]:
     """The Tablo's antenna channels: guide number, name, logo, identifier. Kept LINEUP_SECONDS."""
     if _cache["lineup"] is not None and time.time() - _cache["lineup_at"] < LINEUP_SECONDS:
         return _cache["lineup"]
-    from .routes.live import get_live_epg
+    from .routes.live import live_epg
     from .tablo_client import tablo_manager
     if not tablo_manager.is_authenticated:
         return []
-    epg = await get_live_epg(hours=1, start_iso=None, kind="ota")
+    epg = await live_epg(hours=1, start_iso=None, kind="ota")
     chans = [{"number": f"{c['major']}.{c['minor']}", "name": c.get("name") or c.get("call_sign") or "",
               "call_sign": c.get("call_sign") or "", "network": c.get("network") or "",
               "logo": c.get("logo_url") if str(c.get("logo_url") or "").startswith("http") else None,

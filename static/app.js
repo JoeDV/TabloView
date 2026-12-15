@@ -5,6 +5,14 @@
  */
 'use strict';
 
+// hls.min.js (609 KB, only for playing) loads deferred, so pages draw without waiting for it. Deferred
+// scripts have all run by DOMContentLoaded: playback started before then (a link straight to a
+// recording, answered quickly) waits for it
+const hlsLoaded = document.readyState === 'loading'
+  ? new Promise(r => document.addEventListener('DOMContentLoaded', r, { once: true })) : Promise.resolve();
+let hlsReady = document.readyState !== 'loading';
+hlsLoaded.then(() => { hlsReady = true; });
+
 // ---------------------------------------------------------------------------
 // Icons (Lucide-style strokes)
 // ---------------------------------------------------------------------------
@@ -214,8 +222,20 @@ const fmt = {
   },
 };
 
+// Pictures come as 640-wide copies: every one is shown small (or blurred, behind a show's page).
+// The Tablo's are 1920x1080, four times the size (app/images.py); the guide's, from Tablo's picture
+// server, were asked for at 1280x720 or full size (a poster was 3 MB): it makes smaller ones itself
+const GUIDE_ART = /^(https:\/\/lighthousetv-cdn\.ewscloud\.com\/(?:\d+\/)?assets\/p\d+_[^/?]+\.jpg)(?:\?(.*))?$/;
+function smallArt(url) {
+  if (url.startsWith('/api/images/')) return `${url}${url.includes('?') ? '&' : '?'}w=640`;
+  const m = GUIDE_ART.exec(url);
+  const w = m && Number(new URLSearchParams(m[2] || '').get('w')) || 0;
+  return m && (!w || w > 640) ? `${m[1]}?w=640&h=360&resized=true` : url;
+}
+
 function imgUrl(url) {
   if (!url || url.includes('placeholder')) return null;
+  url = smallArt(url);
   return url.includes('?') ? `${url}&v=2` : `${url}?v=2`;
 }
 
@@ -1065,15 +1085,17 @@ async function customizeHome() {
 PAGES.home = async (r, token) => {
   paint(`<div class="page"><div class="page-head"><div><h1 class="page-title">Home</h1><div class="page-sub">&nbsp;</div></div></div>${skeletonGrid(5)}</div>`);
 
+  // The Live TV guide (1.3 MB) is only for the On now row: Home doesn't wait for it the first time;
+  // the row is filled in when it comes
+  const epgReady = player.ensureEpg();
   if (multiProfile()) await loadMyShows();
-  const [shows, sched, prem, prime, progress, upcomingRes, , back, settings, alertsRes] = await Promise.allSettled([
+  const [shows, sched, prem, prime, progress, upcomingRes, back, settings, alertsRes] = await Promise.allSettled([
     loadShows(),
     loadScheduled(),
     api('/api/guide/shows?highlight=premieres&sort=soonest&limit=24').then(r => cacheGuide(r.shows)),
     api('/api/guide/shows?highlight=primetime_new&sort=soonest&limit=30').then(r => cacheGuide(r.shows)),
     api('/api/episodes/in_progress').then(r => r.episodes || []),
     loadUpcoming(),
-    player.ensureEpg(),
     api('/api/guide/returning').then(r => cacheGuide(r.shows)),
     api('/api/settings'),
     api('/api/guide/alerts'),
@@ -1107,16 +1129,17 @@ PAGES.home = async (r, token) => {
     }));
   }
 
-  const onNow = onNowCards();
-  if (onNow && shown('onnow')) {
-    blocks.onnow = (section({
+  const onNowSection = () => {
+    const onNow = onNowCards();
+    return onNow ? section({
       title: 'On now',
       sub: hasTabloFavorites() ? 'Your favorite channels' : 'Antenna channels',
       link: '#/live',
       rowId: 'rowOnNow',
       body: `<div class="card-row onnow-row" id="rowOnNow">${onNow}</div>`,
-    }));
-  }
+    }) : '';
+  };
+  if (shown('onnow')) blocks.onnow = state.epg ? onNowSection() : '<div id="homeOnNow"></div>';
 
   if (shows.status === 'rejected') {
     blocks.recent = section({ title: 'Recordings', body: errorState(shows.reason) });
@@ -1221,6 +1244,11 @@ PAGES.home = async (r, token) => {
       <div class="page-head-actions"><button class="btn btn-sm btn-ghost" data-action="guide-alerts" title="Words to watch for in the guide: a team, a movie, a special">${icon('bell', 15)}Guide alerts</button><button class="btn btn-sm btn-ghost" data-action="home-customize" title="Choose the order of Home's sections, and which ones to show">${icon('settings', 15)}Customize</button></div></div>
     ${parts.join('')}
   </div>`);
+
+  if (!$('#homeOnNow')) return;
+  await epgReady;
+  const spot = $('#homeOnNow');
+  if (!stale(token) && spot) spot.outerHTML = onNowSection();
 };
 
 // ---------------------------------------------------------------------------
@@ -6123,6 +6151,7 @@ const player = {
   // Pre-buffer to the target before playing, then report buffer health. at: seconds into the stream to
   // start from (a stream set aside, played again where a jump landed)
   start(url, label, at = null, startBuffer = null) {
+    if (!hlsReady) { hlsLoaded.then(() => this.start(url, label, at, startBuffer)); return; }
     const video = this.video();
     const target = startBuffer || state.bufferTarget;
     this.teardown();
@@ -6663,6 +6692,7 @@ const dual = {
       toast(`Couldn't tune ${name}: ${err.message}`, 'error');
       return false;
     }
+    await hlsLoaded;
     if (window.Hls && Hls.isSupported()) {
       const hls = new Hls({ enableWorker: true, backBufferLength: 30, maxBufferLength: 30 });
       hls.loadSource(this.s.url);

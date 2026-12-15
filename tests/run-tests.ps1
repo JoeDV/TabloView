@@ -4,7 +4,7 @@
 # Unit tests use a throwaway data folder. Browser tests need TabloView running and signed in; they fake
 # every change (deletes, rules, progress, tuning), so the only real Tablo requests are page loads and
 # playing a recording.
-param([switch]$Unit, [string]$Url = 'http://localhost:7070')
+param([switch]$Unit, [string]$Url = 'http://127.0.0.1:7070')
 $ErrorActionPreference = 'Stop'
 Set-Location (Split-Path -Parent $PSScriptRoot)
 

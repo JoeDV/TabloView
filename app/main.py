@@ -16,7 +16,7 @@ from fastapi.responses import FileResponse, HTMLResponse, Response, JSONResponse
 from .config import (
     APP_NAME, APP_VERSION, BASE_DIR, RESOURCE_DIR, STATIC_DIR, TRANSCODE_DIR, DOWNLOADS_DIR, IMAGE_CACHE_DIR, HOST, PORT,
 )
-from . import autoexport, background, commercials, container, dropouts, encoders, export_pace, lanauth, netcheck, profiles, redact, streaming, whatsnew
+from . import autoexport, background, images, commercials, container, dropouts, encoders, export_pace, lanauth, netcheck, profiles, redact, streaming, whatsnew
 from . import winaccept
 
 winaccept.install()  # Windows: a client dropping before it's accepted no longer stops TabloView answering
@@ -131,7 +131,8 @@ class TextGZip:
     def __init__(self, app):
         from starlette.middleware.gzip import GZipMiddleware
         self.app = app
-        self.gzip = GZipMiddleware(app, minimum_size=1024)
+        # Level 6, not Starlette's 9: the guide compresses in half the time for 2% more bytes
+        self.gzip = GZipMiddleware(app, minimum_size=1024, compresslevel=6)
 
     async def __call__(self, scope, receive, send):
         path = scope.get("path", "")
@@ -261,48 +262,64 @@ app.include_router(remote_routes.router)  # phone as a remote
 # ---------------------------------------------------------------------------
 
 @app.get("/api/images/{image_id}")
-async def get_tablo_image(image_id: str):
-    """Proxy cover and poster images directly from Tablo 4th Gen hardware with local disk caching."""
+async def get_tablo_image(image_id: str, w: int = 0):
+    """Proxy cover and poster images directly from Tablo 4th Gen hardware with local disk caching.
+    w=640: a smaller copy for cards and thumbnails (app/images.py)."""
     if not image_id.isalnum():
         raise HTTPException(status_code=404, detail="Image not found")
     cached_path = IMAGE_CACHE_DIR / f"{image_id}.jpg"
+    width = w if w in images.WIDTHS else 0
+    if width:
+        thumb = images.thumb_path(cached_path, width)
+        if thumb.exists() and thumb.stat().st_size > 0:
+            return FileResponse(thumb, media_type="image/jpeg", headers={"Cache-Control": "public, max-age=604800"})
+
+    data = None
     if cached_path.exists() and cached_path.stat().st_size > 0:
-        return FileResponse(
-            cached_path,
-            media_type="image/jpeg",
-            headers={"Cache-Control": "public, max-age=604800"}
-        )
+        if not width:
+            return FileResponse(
+                cached_path,
+                media_type="image/jpeg",
+                headers={"Cache-Control": "public, max-age=604800"}
+            )
+        try:
+            data = cached_path.read_bytes()
+        except OSError:
+            data = None
 
     placeholder_file = STATIC_DIR / "placeholder.svg"
     placeholder_bytes = placeholder_file.read_bytes() if placeholder_file.exists() else b""
+    media_type = "image/jpeg"
 
-    if not tablo_manager.device:
-        return Response(content=placeholder_bytes, media_type="image/svg+xml", headers={"Cache-Control": "no-cache"})
+    if data is None:
+        if not tablo_manager.device:
+            return Response(content=placeholder_bytes, media_type="image/svg+xml", headers={"Cache-Control": "no-cache"})
+        url = f"{tablo_manager.device.local_url.rstrip('/')}/images/{image_id}"
+        try:
+            resp = await tablo_manager._http.get(url, timeout=12, follow_redirects=True)
+            if resp.status_code == 200 and len(resp.content) > 0:
+                data = resp.content
+                media_type = resp.headers.get("content-type", "image/jpeg")
+                # Save to disk cache for instant future loads
+                images.write_atomic(cached_path, data)
+        except Exception as e:
+            print(f"[ImageProxy] Error fetching image {image_id}: {e}")
 
-    url = f"{tablo_manager.device.local_url.rstrip('/')}/images/{image_id}"
-    try:
-        resp = await tablo_manager._http.get(url, timeout=12, follow_redirects=True)
-        if resp.status_code == 200 and len(resp.content) > 0:
-            # Save to disk cache for instant future loads
-            try:
-                cached_path.write_bytes(resp.content)
-            except Exception:
-                pass
-            return Response(
-                content=resp.content,
-                media_type=resp.headers.get("content-type", "image/jpeg"),
-                headers={"Cache-Control": "public, max-age=604800"}
-            )
-    except Exception as e:
-        print(f"[ImageProxy] Error fetching image {image_id}: {e}")
+    if data is None:
+        # If Tablo hardware returns 404 or temporary error, return the clean SVG placeholder
+        # But DO NOT cache it for 24 hours so any transient error can recover
+        return Response(
+            content=placeholder_bytes,
+            media_type="image/svg+xml",
+            headers={"Cache-Control": "no-cache, no-store, must-revalidate"}
+        )
 
-    # If Tablo hardware returns 404 or temporary error, return the clean SVG placeholder
-    # But DO NOT cache it for 24 hours so any transient error can recover
-    return Response(
-        content=placeholder_bytes,
-        media_type="image/svg+xml",
-        headers={"Cache-Control": "no-cache, no-store, must-revalidate"}
-    )
+    if width:
+        small = await asyncio.to_thread(images.make_thumbnail, data, width)
+        if small:
+            images.write_atomic(images.thumb_path(cached_path, width), small)
+            data, media_type = small, "image/jpeg"
+    return Response(content=data, media_type=media_type, headers={"Cache-Control": "public, max-age=604800"})
 
 
 
