@@ -139,7 +139,7 @@ class TextGZip:
         path = scope.get("path", "")
         # (/app: the TV app, already a zip; Downloader saved what it was sent)
         if (scope["type"] == "http" and not path.startswith(self.SKIP)
-                and not path.endswith((".ts", ".m3u8", ".jpg", ".png")) and path != "/app"):
+                and not path.endswith((".ts", ".m3u8", ".jpg", ".png", ".mp3")) and path != "/app"):
             await self.gzip(scope, receive, send)
         else:
             await self.app(scope, receive, send)

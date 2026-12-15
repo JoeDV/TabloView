@@ -905,6 +905,10 @@ export const SUITES = {
     await b.ev(`window.__keys = 0, document.addEventListener('keydown', () => window.__keys++), true`);
     await b.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
     t.check('Splash: a key skips it, without reaching the page', await b.waitFor(`!document.querySelector('#splash')`, 2000) && await b.ev(`window.__keys === 0`));
+    // Its sound is a recording (made live, it came out choppy on a Google TV): served, and it decodes
+    const seconds = await b.ev(`fetch('/static/splash-sound.mp3?v=1').then(r => r.arrayBuffer())
+      .then(d => new (window.OfflineAudioContext)(2, 48000, 48000).decodeAudioData(d)).then(a => a.duration).catch(() => 0)`);
+    t.check('Splash: its sound file plays (about 7 s)', seconds > 7 && seconds < 8, seconds);
   },
 
   // Add to Home Screen: PC view and the phone remote each have a manifest the browser reads without
