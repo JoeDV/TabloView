@@ -891,7 +891,7 @@ export const SUITES = {
       await b.ev(`localStorage.setItem('tv_view', ${JSON.stringify(page === '/' ? 'pc' : 'tv')}), localStorage.removeItem('splash_version'), sessionStorage.setItem('splash_test', '1'), true`);
       await b.send('Page.reload', {});
       t.check(`Splash (${page}): shown the first time`, await b.waitFor(`!!document.querySelector('#splash')`, 5000));
-      t.check(`Splash (${page}): the video plays`, await b.waitFor(`document.querySelector('#splash video').currentTime > 0.3`, 5000));
+      t.check(`Splash (${page}): the intro plays`, await b.waitFor(`(() => { const s = document.querySelector('#splash .plate'); return !!s && Number(getComputedStyle(s).opacity) > 0.5; })()`, 5000));
       t.check(`Splash (${page}): gone by itself`, await b.waitFor(`!document.querySelector('#splash')`, 8000));
       await b.ev(`sessionStorage.setItem('splash_test', '1'), true`);  // (allowed, but already seen)
       await b.send('Page.reload', {});
