@@ -216,16 +216,25 @@ def probe(path: Path) -> Dict[str, Any]:
 
 def join_cmd(before: Path, recording: Path, out: Path, info: Dict[str, Any], enc: Dict[str, Any]) -> List[str]:
     """One FFmpeg run: the kept part, then the exported recording, as one H.264/AAC MP4. Both are
-    brought to the recording's picture size, frame rate and sound before they're joined."""
+    brought to the recording's picture size, frame rate and sound before they're joined.
+
+    FFmpeg's joining (concat) expects each part's picture and sound to start at 0 and run on
+    without gaps, and simply adds one part's timestamps after the other's: so each part's picture
+    is evened out to a steady frame rate from 0 (the first frame held if the sound starts first,
+    gaps filled with the frame before) and its sound from 0 (silence until it starts, gaps filled,
+    overlaps trimmed). Nothing is shifted, so picture and sound stay together. -fps_mode cfr keeps
+    the joined file at that one frame rate: a forum user's (NVIDIA, NBC 1080i, 2026-12-14) came out
+    with a frame rate varying down to 9.99 fps, and the browser held its first frame for 6:40
+    while the sound played, then ran the picture far behind (VLC played it fine)."""
     w, h, fps = info["width"], info["height"], info["fps"]
     layout = "5.1(side)" if info["surround"] else "stereo"
-    common = f"fps={fps:g},setsar=1,format=yuv420p"
+    common = f"fps={fps:g}:start_time=0,setsar=1,format=yuv420p"
     graph = [
         f"[0:v]bwdif=mode=send_frame:deint=interlaced,scale={w}:{h}:force_original_aspect_ratio=decrease,"
         f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,{common}[v0]",
         f"[1:v]bwdif=mode=send_frame:deint=interlaced,{common}[v1]",
-        f"[0:a]aresample=48000:async=1,aformat=channel_layouts={layout}[a0]",
-        f"[1:a]aresample=48000:async=1,aformat=channel_layouts={layout}[a1]",
+        f"[0:a]aresample=48000:async=1:first_pts=0,aformat=channel_layouts={layout}[a0]",
+        f"[1:a]aresample=48000:async=1:first_pts=0,aformat=channel_layouts={layout}[a1]",
     ]
     upload = encoders.video_filter(enc, "")
     graph.append(f"[v0][a0][v1][a1]concat=n=2:v=1:a=1[{'vj' if upload else 'v'}][a]")
@@ -234,7 +243,7 @@ def join_cmd(before: Path, recording: Path, out: Path, info: Dict[str, Any], enc
     return [FFMPEG_PATH, "-y", "-hide_banner", "-loglevel", "error",
             "-fflags", "+genpts+discardcorrupt", "-i", str(before), "-i", str(recording),
             "-filter_complex", ";".join(graph), "-map", "[v]", "-map", "[a]",
-            *enc["args"], *encoders.pix_fmt_args(enc),
+            *enc["args"], *encoders.pix_fmt_args(enc), "-fps_mode", "cfr",
             "-c:a", "aac", "-b:a", "384k" if info["surround"] else "192k", "-ar", "48000",
             "-map_metadata", "1", "-map_chapters", "-1", "-movflags", "+faststart", str(out)]
 
