@@ -209,15 +209,12 @@ function failed(err, tab) {
 }
 
 const progressBar = (pos, dur) => (pos > 30 && dur ? `<div class="progress"><div style="width:${Math.min(100, (pos / dur) * 100)}%"></div></div>` : '');
-// Tiles get pictures as 640-wide copies, quicker for a TV stick to load and decode: the Tablo's are
-// 1920x1080 (app/images.py); the guide's, from Tablo's picture server, were asked for at 1280x720 or
-// full size (a poster was 3 MB) and it makes smaller ones itself. full: a show's page, screen-wide
-const GUIDE_ART = /^(https:\/\/lighthousetv-cdn\.ewscloud\.com\/(?:\d+\/)?assets\/p\d+_[^/?]+\.jpg)(?:\?(.*))?$/;
+// Tiles get pictures as 640-wide copies kept by TabloView (app/images.py), quicker for a TV stick to
+// load and decode: the Tablo's are 1920x1080; the guide's, from Tablo's picture server, were 600-900 KB
+// each (a poster 3 MB). full: a show's page and an episode's, most of the screen wide
 function smallArt(url) {
   if (url.startsWith('/api/images/')) return `${url}${url.includes('?') ? '&' : '?'}w=640`;
-  const m = GUIDE_ART.exec(url);
-  const w = m && Number(new URLSearchParams(m[2] || '').get('w')) || 0;
-  return m && (!w || w > 640) ? `${m[1]}?w=640&h=360&resized=true` : url;
+  return url.startsWith('https://lighthousetv-cdn.ewscloud.com/') ? `/api/art?u=${encodeURIComponent(url)}` : url;
 }
 const art = (url, full = false) => (url ? `style="background-image:url('${esc(full ? url : smallArt(url))}')"` : '');
 

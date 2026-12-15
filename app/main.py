@@ -2,6 +2,7 @@
 
 import asyncio
 import mimetypes
+import os
 import socket
 import ipaddress
 from pathlib import Path
@@ -126,7 +127,7 @@ class TextGZip:
     """Compress the page, scripts and data (the Live TV guide is ~600 KB of JSON, about a tenth of that
     compressed: it matters over Wi-Fi to other devices), but not video, images or downloads, which are
     compressed already and would only cost CPU."""
-    SKIP = ("/api/transcoded/", "/api/hls/", "/api/export-relay/", "/api/images/", "/downloads/")
+    SKIP = ("/api/transcoded/", "/api/hls/", "/api/export-relay/", "/api/images/", "/api/art", "/downloads/")
 
     def __init__(self, app):
         from starlette.middleware.gzip import GZipMiddleware
@@ -260,6 +261,35 @@ app.include_router(remote_routes.router)  # phone as a remote
 # ---------------------------------------------------------------------------
 # Tablo Local Image Proxy
 # ---------------------------------------------------------------------------
+
+@app.get("/api/art")
+async def get_guide_art(u: str = ""):
+    """A guide picture from Tablo's picture server, as a 640-wide copy kept on disk (app/images.py).
+    Only that server's pictures: anything else is refused."""
+    source = images.art_source(u) if len(u) <= 2000 else None
+    if not source:
+        raise HTTPException(status_code=404, detail="Image not found")
+    path = images.art_path(IMAGE_CACHE_DIR, source)
+    headers = {"Cache-Control": "public, max-age=604800"}
+    if path.exists() and path.stat().st_size > 0:
+        try:
+            os.utime(path)  # used: kept another ART_DAYS
+        except OSError:
+            pass
+        return FileResponse(path, media_type="image/jpeg", headers=headers)
+    try:
+        data = await images.fetch_art(source)
+    except Exception as e:
+        print(f"[ImageProxy] Couldn't fetch a guide picture: {e!r}")
+        data = None
+    small = await asyncio.to_thread(images.make_thumbnail, data, 640, True) if data else None
+    if not small:
+        raise HTTPException(status_code=404, detail="Image not found")
+    IMAGE_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    images.write_atomic(path, small)
+    await asyncio.to_thread(images.prune_art_daily, IMAGE_CACHE_DIR)
+    return Response(content=small, media_type="image/jpeg", headers=headers)
+
 
 @app.get("/api/images/{image_id}")
 async def get_tablo_image(image_id: str, w: int = 0):

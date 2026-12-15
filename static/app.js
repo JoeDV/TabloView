@@ -222,15 +222,12 @@ const fmt = {
   },
 };
 
-// Pictures come as 640-wide copies: every one is shown small (or blurred, behind a show's page).
-// The Tablo's are 1920x1080, four times the size (app/images.py); the guide's, from Tablo's picture
-// server, were asked for at 1280x720 or full size (a poster was 3 MB): it makes smaller ones itself
-const GUIDE_ART = /^(https:\/\/lighthousetv-cdn\.ewscloud\.com\/(?:\d+\/)?assets\/p\d+_[^/?]+\.jpg)(?:\?(.*))?$/;
+// Pictures come as 640-wide copies kept by TabloView (app/images.py): every one is shown small (or
+// blurred, behind a show's page). The Tablo's are 1920x1080, four times the size; the guide's, from
+// Tablo's picture server, were 600-900 KB each (a poster 3 MB)
 function smallArt(url) {
   if (url.startsWith('/api/images/')) return `${url}${url.includes('?') ? '&' : '?'}w=640`;
-  const m = GUIDE_ART.exec(url);
-  const w = m && Number(new URLSearchParams(m[2] || '').get('w')) || 0;
-  return m && (!w || w > 640) ? `${m[1]}?w=640&h=360&resized=true` : url;
+  return url.startsWith('https://lighthousetv-cdn.ewscloud.com/') ? `/api/art?u=${encodeURIComponent(url)}` : url;
 }
 
 function imgUrl(url) {

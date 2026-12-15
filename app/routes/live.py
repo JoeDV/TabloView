@@ -247,10 +247,23 @@ async def fetch_cloud_channels(client: TabloClient, include_ott: bool) -> list:
     return kept
 
 
+# /server/tuners asked by several at once (Home: the header's tuner list and the guide's Recording
+# badges) is asked of the Tablo once, and the answer shared: fewer requests for a Tablo that stops
+# answering after bursts. Only while one is on its way: a new ask always gets the Tablo's state now
+_tuners_asking: Optional["asyncio.Future"] = None
+
+
+async def read_tuners() -> httpx.Response:
+    global _tuners_asking
+    if _tuners_asking is None or _tuners_asking.done():
+        _tuners_asking = asyncio.ensure_future(tablo_manager.request_local("GET", "/server/tuners"))
+    return await asyncio.shield(_tuners_asking)
+
+
 async def recording_channel_identifiers(local_ota_map: Dict[str, Dict[str, Any]]) -> set:
     """Channel identifiers the Tablo is recording from right now (read live from its tuners)."""
     try:
-        resp = await tablo_manager.request_local("GET", "/server/tuners")
+        resp = await read_tuners()
         if resp.status_code != 200:
             return set()
         recording = [t for t in resp.json() if t.get("in_use") and t.get("recording")]
@@ -467,7 +480,7 @@ async def get_tuner_status():
         return {"tuners": [], "total": 0, "in_use": 0}
 
     try:
-        resp = await tablo_manager.request_local("GET", "/server/tuners")
+        resp = await read_tuners()
         if resp.status_code == 200:
             tuners = resp.json()
             total = await model_tuner_count() or len(tuners)
@@ -785,12 +798,13 @@ async def tune_check():
 
 @router.get("/epg")
 async def get_live_epg(
+    request: Request,
     hours: int = Query(6, ge=1, le=24),
     start_iso: Optional[str] = Query(None),
-    kind: str = Query("all", description="all, ota, fast")
+    kind: str = Query("all", description="all, ota, fast"),
 ):
     """Return live EPG grid schedule with channels and timeline airings."""
-    return await json_response(await live_epg(hours, start_iso, kind))
+    return await json_response(await live_epg(hours, start_iso, kind), request)
 
 
 async def live_epg(hours: int = 6, start_iso: Optional[str] = None, kind: str = "all") -> Dict[str, Any]:
