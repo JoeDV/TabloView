@@ -13,6 +13,13 @@ from .settings import load_settings, save_settings
 
 # Newest first. Keep in step with packaging/release-notes.txt and the Store listing's "What's new".
 NOTES: Dict[str, List[str]] = {
+    "1.5.3": [
+        "With Allow other devices on my network turned on, phones, tablets and other computers can open TabloView at http://tabloview.local:7070 instead of the PC's number address, and the name keeps working when your router gives the PC a new address. Settings shows it, with the number address for devices where the name doesn't work.",
+        "A new intro when TabloView updates, drawn sharply on any screen from a laptop to a 4K TV, with chimes where your browser allows sound (always in the TV app). Any key or click skips it.",
+        "Record from here joins the part you rewound and the recording more carefully, so the finished MP4 plays with its picture and sound together from the start in any player.",
+        "Fixed: starting a recording could still show the last show's place on the bar for a moment.",
+        "Fixed: jumping back to where a recording started playing, while it was still being converted, could play from further on instead.",
+    ],
     "1.5.2": [
         "Downloads has a Play button: a finished export plays in TabloView's player, with skipping and the bar as for a recording. An MP4 plays straight away; an Original export is converted as it plays.",
         "Deleting the last recording of a show takes you back to where you came from (Home or the Library) instead of leaving you on an empty page. Opening a show with no recordings still shows its page.",
