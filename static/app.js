@@ -4225,6 +4225,11 @@ const setSwitch = (label, desc, change, on, extra = '') =>
 const setSelect = (change, options, value, extra = '') =>
   `<select class="select" data-change="${change}" ${extra}>${options.map(([v, label]) => `<option value="${v}" ${String(value) === String(v) ? 'selected' : ''}>${label}</option>`).join('')}</select>`;
 const setNote = (html, warn = false) => `<div class="set-note${warn ? ' warn' : ''}">${html}</div>`;
+// Most settings are TabloView's on the computer running it, the same for every device. A few are kept
+// by each browser (tagged This device); some can only be changed on that computer (onPc, for a
+// control shown on another device)
+const DEVICE_TAG = ' <span class="set-pill set-pill-device" title="Kept by this browser: each device has its own">This device</span>';
+const onPc = info => `<span class="set-on-pc">Only on ${esc(info.pc_name || 'the computer running TabloView')}</span>`;
 
 // The sections, in the order of the list on the left. Old links (?tab=playback for More channels...)
 // still open a section: ids kept, new ones added
@@ -4254,6 +4259,8 @@ PAGES.settings = async (r, token) => {
   const st = state.status || {};
   const dev = st.active_device;
   const storage = state.storage || {};
+  const here = !!info.this_computer;  // (on another device, some controls are this PC's only)
+  state.settingsInfo = info;
 
   // ---- General
   const tablo = st.authenticated && dev ? setCard('Your Tablo', '', `
@@ -4263,9 +4270,9 @@ PAGES.settings = async (r, token) => {
           <div class="set-device-name">${esc(dev.name)} <span class="set-pill ok">Connected</span></div>
           <div class="set-desc">${esc(st.email || '')}</div>
         </div>
-        <div class="set-control">
+        <div class="set-control">${!here ? onPc(info) : `
           ${(st.devices || []).length > 1 ? `<select class="select" data-change="select-device" title="Switch to another Tablo on this account">${st.devices.map(d => `<option value="${esc(d.sid)}" ${d.sid === dev.sid ? 'selected' : ''}>${esc(d.name)}</option>`).join('')}</select>` : ''}
-          <button class="btn btn-sm btn-ghost btn-danger-text" data-action="logout">Sign out</button>
+          <button class="btn btn-sm btn-ghost btn-danger-text" data-action="logout">Sign out</button>`}
         </div>
       </div>
       <dl class="set-kv">
@@ -4286,13 +4293,13 @@ PAGES.settings = async (r, token) => {
   const streamingCard = setCard('Show information', 'From the web, to fill in what your Tablo doesn’t say.', `
       ${setSwitch('Episode numbers and return dates', 'From TVmaze, free: recordings your Tablo doesn’t number get their season, episode and title (so exports match in Plex), and a show’s page says when it has ended or when it returns. Show titles and air dates are sent to TVmaze.', 'tvmaze', settings.tvmaze !== false)}
       ${setRow(`Show where shows are streaming ${settings.tmdb_key_set ? '<span class="set-pill ok">On</span>' : '<span class="set-pill">Off</span>'}`, 'A show’s or movie’s page says which services carry it in the US, such as Peacock or Tubi: handy for an episode that didn’t record. With your own free key from TMDB (themoviedb.org → Settings → API). Titles are sent to TMDB; the key stays on this PC. Without a key this is left out.',
-        !info.this_computer ? '<span class="dim">From the computer running it</span>'
+        !info.this_computer ? onPc(info)
         : `<button class="btn btn-sm" data-action="tmdb-key">${settings.tmdb_key_set ? 'Change key' : 'Add TMDB key'}</button>
          ${settings.tmdb_key_set ? '<button class="btn btn-sm btn-ghost" data-action="tmdb-key-remove">Remove</button>' : ''}`)}`);
-  const appearance = setCard('Appearance', 'On this computer.', `
+  const appearance = setCard('Appearance', '', `
       ${setRow('Channel logos', 'The stations’ own logos, or all in white.',
         setSelect('logo-style', [['color', 'In color'], ['white', 'All white']], settings.logo_style === 'white' ? 'white' : 'color'))}
-      ${setRow('Open TabloView on', 'The page you see when TabloView opens.', setSelect('start-page', START_PAGES, store('tv_start_page', 'home')))}`);
+      ${setRow(`Open TabloView on${DEVICE_TAG}`, 'The page you see when TabloView opens in this browser.', setSelect('start-page', START_PAGES, store('tv_start_page', 'home')))}`);
 
   // ---- Playback
   const picture = setCard('Picture', playback.encoder ? `Converting with ${esc(playback.encoder)}${playback.hardware ? ': your graphics chip, so the processor stays free' : ''}.` : '', `
@@ -4302,13 +4309,13 @@ PAGES.settings = async (r, token) => {
         setSelect('video-encoder', [['auto', 'Automatic (recommended)'], ...(playback.encoders || []).map(e => [e.name, e.label]), ['cpu', 'Processor (x264)']],
           playback.encoder_choice || 'auto', playback.quality === 'fastest' ? 'disabled' : ''))}
       ${setSwitch('Smooth motion (60 fps)', 'Antenna TV at its full 60 frames a second, best for sports. Much harder on the PC: turn it off if you see stutters. Live TV and recordings that can’t keep up go back to standard motion by themselves.', 'smooth-motion', playback.smooth_motion, playback.quality === 'fastest' ? 'disabled' : '')}
-      ${setRow('Buffer before playing', 'Longer waits a little more before starting, and stutters less on a busy network.',
+      ${setRow(`Buffer before playing${DEVICE_TAG}`, 'Longer waits a little more before starting, and stutters less on a busy network.',
         setSelect('buffer', [4, 8, 15, 30].map(v => [v, `${v} seconds`]), state.bufferTarget))}
       ${setRow('Away from home', 'Over Tailscale on a slow connection (phone data, hotel Wi-Fi): 720p uses about a third of the data, 480p about a seventh. At home nothing changes.',
         setSelect('away-picture', [['full', 'Full picture'], ['720', 'Smaller: 720p'], ['480', 'Smallest: 480p']], settings.away_picture || 'full'))}`);
 
   const watching = setCard('Watching', '', `
-      ${setSwitch('Play the next episode automatically', 'When a show ends, the next unwatched episode starts after a 10-second countdown you can cancel.', 'autoplay', state.autoplay)}
+      ${setSwitch(`Play the next episode automatically${DEVICE_TAG}`, 'When a show ends, the next unwatched episode starts after a 10-second countdown you can cancel.', 'autoplay', state.autoplay)}
       ${setSwitch('Stop where I land when searching', 'Skipping ahead or back, or clicking the timeline, in a recording waits there until you press Play (OK on a TV). Off: it plays on straight away. For every device, TV view too.', 'stop-after-search', settings.stop_after_search !== false)}`);
 
   // ---- Commercials & dropouts
@@ -4322,7 +4329,7 @@ PAGES.settings = async (r, token) => {
   const finding = setCard('Finding them', 'In the background, on this PC, while nothing is playing.', `
       ${setSwitch('Find commercials in every show', 'Each new recording is searched as soon as it has finished recording, so it’s ready when you sit down to watch. Off: only shows with Skip commercials turned on, on the show’s page. Recordings from before aren’t searched (turn Skip commercials on for a show to do its older ones), and a show can be left out by turning it off on its page.', 'commercial-all-shows', settings.commercial_all_shows)}
       ${setRow(`Find commercials with Claude ${claudeStatus}`, 'More accurate on channels without a logo, such as CBS. With your own Anthropic API key, Claude looks at each recording’s preview pictures (one every 10 seconds), which are sent to Anthropic: about 5 cents per hour of TV, on your Anthropic account. Without a key TabloView finds the breaks itself. The key also lets Claude pick the Guide’s For you shows (about 4 cents a week at most).',
-        !info.this_computer ? '<span class="dim">From the computer running it</span>'
+        !info.this_computer ? onPc(info)
         : `<button class="btn btn-sm" data-action="claude-key">${settings.claude_key_set ? 'Change key' : 'Add API key'}</button>
          ${settings.claude_key_set ? '<button class="btn btn-sm btn-ghost" data-action="claude-key-remove">Remove</button>' : ''}`)}
       ${settings.claude_key_set && settings.claude_error ? setNote(`Claude’s last try didn’t work: ${esc(settings.claude_error)}`, true) : ''}
@@ -4337,25 +4344,27 @@ PAGES.settings = async (r, token) => {
       <div class="set-row set-row-stack">
         <div class="set-text"><div class="set-label">Quick setup</div><div class="set-desc">Fills in both addresses and saves. TabloView doesn’t run or check these lists, so channels can come and go.</div></div>
         <div class="set-presets">
-          <button class="set-preset" data-action="extra-preset" data-preset="tubi" title="Fill in and save Tubi's channel list and its guide">
+          <button class="set-preset" data-action="extra-preset" data-preset="tubi" ${here ? '' : 'disabled'} title="Fill in and save Tubi's channel list and its guide">
             <b>Tubi’s free channels</b><span>News, crime, movies, sports replays, with a full guide. Kept up by a volunteer on GitHub.</span></button>
-          <button class="set-preset" data-action="extra-preset" data-preset="iptv-org" title="Fill in and save iptv-org's list of free US channels">
+          <button class="set-preset" data-action="extra-preset" data-preset="iptv-org" ${here ? '' : 'disabled'} title="Fill in and save iptv-org's list of free US channels">
             <b>iptv-org’s list</b><span>About 1,500 free US channels, no guide. Some may be off the air or not from the channel’s owner.</span></button>
         </div>
       </div>
+      ${here ? '' : setNote(`Playlists are chosen on ${esc(info.pc_name || 'the computer running TabloView')}: TabloView reads them from there.`)}
       <div id="extraSaved"></div>
       <div class="set-row set-row-stack">
         <div class="set-text"><div class="set-label">Your own playlist</div><div class="set-desc">From Channels DVR, an HDHomeRun or ErsatzTV, for example. These boxes are the playlist in use; <b>Add another playlist</b> keeps this one too.</div></div>
         <div class="set-fields">
-          <label>Playlist address (M3U)<input class="input" id="extraPlaylist" placeholder="https://…/playlist.m3u" value="${esc(settings.extra_playlist_url || '')}"></label>
-          <label>Guide address (XMLTV, optional)<input class="input" id="extraGuide" placeholder="https://…/epg.xml.gz" value="${esc(settings.extra_guide_url || '')}"></label>
-          <div class="set-inline"><button class="btn btn-sm btn-primary" data-action="extra-save">Save</button><button class="btn btn-sm" data-action="extra-add">Add another playlist</button><span class="dim" id="extraStatus"></span></div>
+          <label>Playlist address (M3U)<input class="input" id="extraPlaylist" placeholder="https://…/playlist.m3u" value="${esc(settings.extra_playlist_url || '')}" ${here ? '' : 'disabled'}></label>
+          <label>Guide address (XMLTV, optional)<input class="input" id="extraGuide" placeholder="https://…/epg.xml.gz" value="${esc(settings.extra_guide_url || '')}" ${here ? '' : 'disabled'}></label>
+          <div class="set-inline"><button class="btn btn-sm btn-primary" data-action="extra-save" ${here ? '' : 'disabled'}>Save</button><button class="btn btn-sm" data-action="extra-add" ${here ? '' : 'disabled'}>Add another playlist</button><span class="dim" id="extraStatus"></span></div>
         </div>
       </div>`);
 
   // Your Tablo as a tuner in Plex, Jellyfin, Emby or Channels DVR (app/tuner.py)
   const tunerCard = setCard('Use your Tablo in Plex, Jellyfin, Roku and other apps', 'TabloView answers like an HDHomeRun tuner and a home media server, so those apps can show your antenna channels, and Plex, Jellyfin and Channels DVR can record them.', `
-      ${setSwitch('Share your antenna channels with other apps', 'Only this PC and devices on your home network can use it. Each channel they watch or record uses one of your Tablo’s tuners, and this PC must be on with TabloView running.', 'tuner-enabled', settings.tuner_enabled)}
+      ${setSwitch('Share your antenna channels with other apps', 'Only this PC and devices on your home network can use it. Each channel they watch or record uses one of your Tablo’s tuners, and this PC must be on with TabloView running.', 'tuner-enabled', settings.tuner_enabled, here ? '' : 'disabled')}
+      ${here ? '' : setNote(`Turned on or off on ${esc(info.pc_name || 'the computer running TabloView')}.`)}
       <div id="hdhrPanel"></div>`);
 
   // ---- Storage & exports
@@ -4366,10 +4375,10 @@ PAGES.settings = async (r, token) => {
         <div class="set-text"><div class="set-label">Save exports to</div></div>
         <div class="set-folder">
           <code class="path-box" title="${esc(info.downloads_dir || '')}">${esc(info.downloads_dir || '')}</code>
-          <button class="btn btn-sm" data-action="export-folder">Change…</button>
+          ${!here ? onPc(info) : `<button class="btn btn-sm" data-action="export-folder">Change…</button>
           <button class="btn btn-sm btn-ghost" data-action="export-folder-type" title="Type or paste a folder's path, such as a network folder">Type a path…</button>
           ${info.downloads_dir && info.default_downloads_dir && info.downloads_dir !== info.default_downloads_dir
-            ? '<button class="btn btn-sm btn-ghost" data-action="export-folder-reset">Reset</button>' : ''}
+            ? '<button class="btn btn-sm btn-ghost" data-action="export-folder-reset">Reset</button>' : ''}`}
         </div>
       </div>
       ${setSwitch('Sort into show and season folders', 'Show\\Season 01\\Show - S01E02 - Title.mp4, the layout Plex, Jellyfin and Kodi expect. Every export also carries its title, episode, description and air date.', 'export-show-folders', settings.export_show_folders)}
@@ -4390,12 +4399,12 @@ PAGES.settings = async (r, token) => {
   // ---- Desktop & network
   const thisPc = !info.packaged ? setCard('Running TabloView', 'It runs in the window you started it from; closing the browser doesn’t stop it.', `
       ${setRow('Stop TabloView', 'To start it again, run its start script (start-mac.sh on a Mac, start-linux.sh on Linux).',
-        info.this_computer ? '<button class="btn btn-sm btn-danger" data-action="stop-app">Stop TabloView</button>' : '<span class="dim">From the computer running it</span>')}`)
+        info.this_computer ? '<button class="btn btn-sm btn-danger" data-action="stop-app">Stop TabloView</button>' : onPc(info))}`)
     : info.mac_app ? setCard('Mac app', 'TabloView runs in the background, with its icon in the menu bar at the top of the screen. Quit it from there.', `
       ${setRow('Open at login', 'To start TabloView when you log in: System Settings → General → Login Items, click + under Open at Login and choose TabloView.')}
       ${boot.notifications_available ? setSwitch('Notify me about recording problems', 'A notification when a recording fails or stops early, when more shows will record at once than you have tuners (in the next 2 days), or when your Tablo’s drive is almost full.', 'notifications', settings.notifications !== false) : ''}`)
     : setCard('Desktop app', 'TabloView runs in the background, in the system tray.', `
-      ${boot.supported && !info.this_computer ? setRow('Start with Windows', boot.enabled ? 'On.' : 'Off.', '<span class="dim">From the computer running it</span>')
+      ${boot.supported && !info.this_computer ? setRow('Start with Windows', boot.enabled ? 'On.' : 'Off.', onPc(info))
         : boot.supported ? setSwitch('Start with Windows', boot.locked
           ? 'Turned off in Task Manager. To turn it back on: Task Manager → Startup apps → TabloView for TabloTV.'
           : 'Starts quietly in the tray when you sign in; the browser opens only when you click the tray icon.', 'startup', boot.enabled, boot.locked ? 'disabled' : '')
@@ -4404,13 +4413,14 @@ PAGES.settings = async (r, token) => {
         : setRow('Notifications', 'Available in the installed app.')}`);
 
   const access = setCard('Network access', 'Let phones, tablets, TVs and other computers open TabloView.', `
-      ${setSwitch('Allow other devices on my network', 'They sign in with a PIN; this PC never asks for it. Leave this off on shared or public networks.', 'allow-lan', settings.allow_lan)}
+      ${setSwitch('Allow other devices on my network', 'They sign in with a PIN; this PC never asks for it. Leave this off on shared or public networks.', 'allow-lan', settings.allow_lan, here ? '' : 'disabled')}
       ${settings.allow_lan && !info.lan_pin_set ? setNote('Set a PIN: other devices can’t use TabloView until you do.', true) : ''}
       ${!info.packaged && !!settings.allow_lan !== !!info.listening_on_network ? setNote('To apply this, stop TabloView (above) and run its start script again.', true) : ''}
-      ${setRow('PIN', info.lan_pin_set ? 'Changing it signs every other device out.' : 'Not set yet.', `
+      ${setRow('PIN', info.lan_pin_set ? 'Changing it signs every other device out.' : 'Not set yet.', !here ? onPc(info) : `
         <button class="btn btn-sm" data-action="set-pin">${info.lan_pin_set ? 'Change PIN' : 'Set PIN'}</button>
         ${info.lan_pin_set ? '<button class="btn btn-sm btn-ghost" data-action="pin-signout">Sign out other devices</button>' : ''}`)}
-      ${setSwitch('No PIN for devices on my Tailscale', 'Your phones and laptops on Tailscale skip the PIN, at home or away. Anyone you’ve shared this PC with in Tailscale gets in too. The home network and Tailscale Funnel still need it.', 'tailscale-no-pin', settings.tailscale_no_pin)}
+      ${setSwitch('No PIN for devices on my Tailscale', 'Your phones and laptops on Tailscale skip the PIN, at home or away. Anyone you’ve shared this PC with in Tailscale gets in too. The home network and Tailscale Funnel still need it.', 'tailscale-no-pin', settings.tailscale_no_pin, here ? '' : 'disabled')}
+      ${here ? '' : setNote(`Network access and the PIN are changed on ${esc(info.pc_name || 'the computer running TabloView')}.`)}
       ${info.listening_on_network && info.network_url ? `
         <div class="set-row set-row-stack">
           <div class="set-text"><div class="set-label">Open it on other devices</div>
@@ -4439,9 +4449,9 @@ PAGES.settings = async (r, token) => {
 
   const moving = setCard('Backup and moving to a new PC', 'Everything you’ve set up in TabloView, in one file. Save it, then restore it on the new PC once you’ve signed in there.', `
       ${setRow('Save a backup', 'Settings, each show’s options, the Watch list, reminders, commercial breaks already found, signal history, and this browser’s player preferences. Not your Tablo, Plex or Claude sign-ins or the PIN, so the file is safe to keep anywhere: set those up again on the new PC.',
-        info.this_computer ? `<button class="btn btn-sm" data-action="backup-save">${icon('download', 15)}Save backup</button>` : '<span class="dim">From the computer running it</span>')}
+        info.this_computer ? `<button class="btn btn-sm" data-action="backup-save">${icon('download', 15)}Save backup</button>` : onPc(info))}
       ${setRow('Restore from a backup', 'Its settings replace these. Its Watch list, reminders and commercial breaks are added to what’s here.',
-        info.this_computer ? '<button class="btn btn-sm" data-action="backup-restore">Restore…</button>' : '<span class="dim">From the computer running it</span>')}`);
+        info.this_computer ? '<button class="btn btn-sm" data-action="backup-restore">Restore…</button>' : onPc(info))}`);
 
   const signalHtml = signalPanel(signal) || setCard('Signal health', 'How recordings on each channel turned out, and why the Tablo says any failed.',
     setRow('Nothing to show yet', 'This fills in as your Tablo records.'));
@@ -4473,6 +4483,7 @@ PAGES.settings = async (r, token) => {
 
   paint(`<div class="page settings-page">
     <div class="page-head"><div><h1 class="page-title">Settings</h1></div></div>
+    ${here ? '' : `<div class="set-banner">${icon('info', 16)}<span>These are the settings of TabloView on <b>${esc(info.pc_name || 'the computer running it')}</b>, the same for every device that uses it. Ones marked${DEVICE_TAG} are kept by this browser, and a few can only be changed on ${esc(info.pc_name || 'that computer')}.</span></div>`}
     <div class="settings-layout">
       <nav class="set-nav">
         <div class="help-search">${icon('search', 15)}<input class="input" id="settingsSearch" type="search" placeholder="Search settings" autocomplete="off" value="${esc(state.settingsQuery || '')}"></div>
@@ -4640,6 +4651,12 @@ async function loadPlex(token) {
         <button class="btn btn-sm btn-ghost" data-action="plex-signout">Sign out of Plex</button>`)}`;
   }
   el.innerHTML = `<header class="set-card-head">${head}</header>${body}`;
+  // Plex is set up on the computer running TabloView (its sign-in stays there)
+  const info = state.settingsInfo || {};
+  if (info.this_computer === false) {
+    el.querySelectorAll('button, input, select').forEach(c => { c.disabled = true; });
+    el.insertAdjacentHTML('beforeend', setNote(`Plex is set up on ${esc(info.pc_name || 'the computer running TabloView')}.`));
+  }
 }
 
 async function plexSignin(btn) {

@@ -1085,6 +1085,11 @@ label.set-row-switch:hover { background: rgba(255, 255, 255, 0.015); }
 .set-note.warn { background: var(--warn-soft); color: var(--warn); font-weight: 600; }
 .set-pill { display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: 999px; background: var(--surface-3); color: var(--text-2); font-size: 11px; font-weight: 600; letter-spacing: 0.01em; }
 .set-pill.ok { background: var(--ok-soft); color: var(--ok); }
+.set-pill.set-pill-device { margin-left: 6px; background: var(--accent-soft); color: var(--accent); vertical-align: 1px; }
+.set-on-pc { font-size: 12.5px; color: var(--text-3); white-space: nowrap; }
+.set-banner { display: flex; gap: 10px; align-items: flex-start; margin: 0 0 18px; padding: 12px 14px; border-radius: 10px; background: var(--accent-soft); color: var(--text); font-size: 13.5px; line-height: 1.5; }
+.set-banner svg { flex: none; margin-top: 2px; color: var(--accent); }
+.set-banner .set-pill-device { margin-left: 2px; }
 .btn-danger-text { color: var(--rec); }
 
 .set-device { display: flex; align-items: center; gap: 14px; padding: 0 22px 16px; }
@@ -1102,6 +1107,7 @@ label.set-row-switch:hover { background: rgba(255, 255, 255, 0.015); }
   color: var(--text); font: inherit; cursor: pointer; transition: border-color 0.12s, background 0.12s;
 }
 .set-preset:hover { border-color: var(--accent); background: var(--surface-3); }
+.set-preset:disabled { opacity: 0.5; cursor: default; pointer-events: none; }
 .set-preset b { display: block; font-size: 13.5px; font-weight: 600; }
 .set-preset span { display: block; font-size: 12.5px; color: var(--text-3); margin-top: 4px; line-height: 1.45; }
 .set-fields { display: grid; gap: 12px; }

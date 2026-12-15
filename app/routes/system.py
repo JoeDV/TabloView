@@ -137,6 +137,8 @@ async def system_info(request: Request):
         "default_downloads_dir": str(DOWNLOADS_DIR),
         # The page is open on the computer running TabloView (only that one may stop it)
         "this_computer": lanauth.from_this_pc(request),
+        # (Settings on other devices names it: "Change this on <PC>")
+        "pc_name": socket.gethostname(),
     }
 
 
