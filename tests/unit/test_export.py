@@ -65,6 +65,26 @@ class ExportTests(unittest.TestCase):
         cmd = TranscodeManager.export_cmd("http://tablo/p.m3u8", Path("o.part.ts"), enc)
         self.assertIn("fps=30000/1001", cmd[cmd.index("-vf") + 1])
 
+    def test_a_720p_channel_keeps_its_60_frames(self):
+        # 1.5.3 kept each channel's rate; fixing every export at 29.97 (for #3) halved ABC/FOX sports
+        self.assertEqual(TranscodeManager.export_rate([59.94]), "60000/1001")
+        self.assertEqual(TranscodeManager.export_rate([29.97]), "30000/1001")
+        self.assertEqual(TranscodeManager.export_rate([29.97, 59.94, 29.97]), "60000/1001")  # (a switch partway)
+        self.assertEqual(TranscodeManager.export_rate([]), "30000/1001")  # (unknown)
+        cmd = TranscodeManager.export_cmd("http://tablo/p.m3u8", Path("o.part.ts"),
+                                          encoders.for_export(encoders.cpu_fallback()), fps="60000/1001")
+        self.assertIn("fps=60000/1001", cmd[cmd.index("-vf") + 1])
+
+    def test_the_rate_is_read_from_ffmpeg(self):
+        from unittest import mock
+        err = ("Input #0, mpegts, from 'x.ts':\n  Stream #0:0[0x31]: Video: mpeg2video (Main) ([2][0][0][0] / 0x0002), "
+               "yuv420p(tv, progressive), 1280x720 [SAR 1:1 DAR 16:9], 59.94 fps, 59.94 tbr, 90k tbn\n"
+               "  Stream #0:1[0x34](eng): Audio: ac3 ([129][0][0][0] / 0x0081), 48000 Hz, 5.1(side), fltp, 384 kb/s\n")
+        with mock.patch("app.transcode.subprocess.run", return_value=mock.Mock(stderr=err)):
+            self.assertEqual(TranscodeManager._stream_info("x"), {"layout": "5.1(side)", "fps": 59.94})
+        with mock.patch("app.transcode.subprocess.run", side_effect=OSError):
+            self.assertEqual(TranscodeManager._stream_info("x"), {"layout": "", "fps": 0.0})
+
     def test_detects_dropped_video_on_converted_export(self):
         # 28-minute export with only 2,700 frames (~90 s of video, rest audio-only)
         bad = "frame= 2700 fps=119 q=26.0 Lsize=   63795KiB time=00:28:00.00 bitrate= 311.0kbits/s\nvideo:32000KiB audio:30000KiB\n"

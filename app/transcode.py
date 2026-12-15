@@ -1151,24 +1151,36 @@ class TranscodeManager:
                                               episode=episode)
 
     @staticmethod
-    def _audio_layout(url: str) -> str:
-        """The sound's channel layout at the start of this address ('5.1(side)', 'stereo'...), or ''."""
+    def _stream_info(url: str) -> Dict[str, Any]:
+        """The sound's channel layout ('5.1(side)', 'stereo'..., or '') and the picture's frames a second
+        (0.0 when unknown) at the start of this address."""
         try:
             err = subprocess.run([FFMPEG_PATH, "-hide_banner", "-i", url], capture_output=True, text=True,
                                  timeout=20, creationflags=NO_WINDOW).stderr
         except Exception:
-            return ""
-        m = re.search(r"Audio: \w+[^,]*, \d+ Hz, ([^,\n]+)", err)
-        return m.group(1).strip() if m else ""
+            return {"layout": "", "fps": 0.0}
+        layout = re.search(r"Audio: \w+[^,]*, \d+ Hz, ([^,\n]+)", err)
+        fps = re.search(r"Video: [^\n]*?, (\d+(?:\.\d+)?) fps", err)
+        return {"layout": layout.group(1).strip() if layout else "", "fps": float(fps.group(1)) if fps else 0.0}
 
-    async def export_surround(self, playlist_url: str) -> bool:
-        """Whether the recording has 5.1 sound: looked at in three places (start, a third and two
-        thirds in), since a station can send stereo for some of a show. Exports used to mix it all to
-        stereo, as playback does (a forum user: the Tablo Desktop Player's download had 5.1, ours
-        stereo); a file for Plex or a TV should keep the broadcast's 5.1"""
+    @staticmethod
+    def export_rate(rates: List[float]) -> str:
+        """The converted export's frame rate, fixed so a station switching formats partway through a
+        show doesn't leave the encoder a changing rate (issue #3): 59.94 when any part is 720p at 60
+        frames a second (sports on ABC and FOX), kept smooth (1.5.3 and before kept each channel's
+        rate; fixing every export at 29.97 halved those), 29.97 otherwise."""
+        return "60000/1001" if any(r > 50 for r in rates) else "30000/1001"
+
+    async def export_source(self, playlist_url: str) -> Dict[str, Any]:
+        """What the recording has: 5.1 sound ("surround") and its frame rate for the export ("fps").
+        Looked at in three places (start, a third and two thirds in), since a station can send stereo,
+        or another picture format, for some of a show. Exports used to mix it all to stereo, as
+        playback does (a forum user: the Tablo Desktop Player's download had 5.1, ours stereo); a file
+        for Plex or a TV should keep the broadcast's 5.1"""
         relay = export_pace.open_relay(playlist_url, paced=False)
         if not relay:
-            return (await asyncio.to_thread(self._audio_layout, playlist_url)).startswith("5.1")
+            info = await asyncio.to_thread(self._stream_info, playlist_url)
+            return {"surround": info["layout"].startswith("5.1"), "fps": self.export_rate([info["fps"]])}
         try:
             base = relay.url.rsplit("/", 1)[0]
             async with httpx.AsyncClient(timeout=20) as client:
@@ -1177,27 +1189,27 @@ class TranscodeManager:
                 if "#EXT-X-STREAM-INF" in text and variants:
                     text = (await client.get(f"{base}/{variants[0]}")).text
             pieces = [l for l in text.splitlines() if l and not l.startswith("#")]
-            for i in sorted({0, len(pieces) // 3, len(pieces) * 2 // 3}):
-                if i < len(pieces) and (await asyncio.to_thread(self._audio_layout, f"{base}/{pieces[i]}")).startswith("5.1"):
-                    return True
-            return False
+            found = [await asyncio.to_thread(self._stream_info, f"{base}/{pieces[i]}")
+                     for i in sorted({0, len(pieces) // 3, len(pieces) * 2 // 3}) if i < len(pieces)]
+            return {"surround": any(f["layout"].startswith("5.1") for f in found),
+                    "fps": self.export_rate([f["fps"] for f in found])}
         except Exception as e:
-            print(f"[ExportWorker] Couldn't check the recording's sound ({e}); exporting in stereo")
-            return False
+            print(f"[ExportWorker] Couldn't check the recording's sound and picture ({e}); exporting in stereo")
+            return {"surround": False, "fps": self.export_rate([])}
         finally:
             export_pace.close_relay(relay)
 
     @staticmethod
     def export_cmd(playlist_url: str, part_path: Path, enc: Optional[Dict[str, Any]],
                    readrate: Optional[float] = EXPORT_READRATE, surround: bool = False,
-                   cuts: Optional[List[Dict[str, float]]] = None) -> List[str]:
+                   cuts: Optional[List[Dict[str, float]]] = None, fps: str = "30000/1001") -> List[str]:
         """enc None: copy the broadcast video as is (largest, exact). Otherwise convert to H.264
         (deinterlaced, like playback), which is usually much smaller.
 
         Sound: with the original video, the broadcast's own (AC-3, Dolby Digital) copied as it is: a
         forum user compared ours (AAC 5.1) with the Tablo Desktop Player's download (the AC-3 as
         recorded), and anything that plays the MPEG-2 video plays AC-3. Converted (enc), AAC for phones
-        and browsers: surround (the recording has 5.1, export_surround) kept as AAC 5.1 for the whole
+        and browsers: surround (the recording has 5.1, export_source) kept as AAC 5.1 for the whole
         file, any stereo part (a station can switch) going to the front left and right; otherwise
         stereo, mixed as for playback.
 
@@ -1209,7 +1221,7 @@ class TranscodeManager:
         joined before the encoder sees them, so every join starts cleanly, with any encoder. Cutting
         the converted file afterwards left the first second after each break blocky (x264's forced
         keyframe still let the next frames refer back past it; Jeopardy!, 2026-11-18)."""
-        deint = "bwdif=mode=send_frame:deint=interlaced,fps=30000/1001"
+        deint = f"bwdif=mode=send_frame:deint=interlaced,fps={fps}"  # (fps: export_rate)
         mix = "aresample=async=1:ochl=5.1(side)" if surround else "aresample=async=1:ochl=stereo:clev=1.0:slev=0.6"
         if enc is None:
             video, audio_filter = ["-map", "0:v:0", "-map", "0:a:0?", "-c:v", "copy"], []
@@ -1509,19 +1521,21 @@ class TranscodeManager:
                                  episode: Optional[Dict[str, Any]] = None) -> bool:
         part_path = self.export_part_path(job_id, output_path)  # becomes the MP4 when done
         from . import export_pace
-        surround = await self.export_surround(playlist_url) if enc else False  # (the original: sound copied)
+        source = await self.export_source(playlist_url) if enc else {}  # (the original: copied as it is)
+        surround = bool(source.get("surround"))
         relay = export_pace.open_relay(playlist_url)  # TabloView paces it; or directly at EXPORT_READRATE
         # Commercial breaks to leave out: while converting (enc), or from the copy once it's saved (below)
         cut_now = self.export_breaks(episode) if enc else []
         # Read directly (no relay), a break being left out is waited through at EXPORT_READRATE
         stall_limit = EXPORT_STALL_SECONDS + (0 if relay else max([b["end"] - b["start"] for b in cut_now] or [0]) / EXPORT_READRATE)
         cmd = self.export_cmd(relay.url if relay else playlist_url, part_path, enc, None if relay else EXPORT_READRATE,
-                              surround=surround, cuts=cut_now)
+                              surround=surround, cuts=cut_now, fps=source.get("fps") or "30000/1001")
         if cut_now:
             # FFmpeg's time= counts what's written: the recording without its breaks
             left_out = sum(max(0.0, min(b["end"], expected_duration or b["end"]) - b["start"]) for b in cut_now)
             expected_duration = max(60, int(expected_duration - left_out)) if expected_duration else 0
-        what = f"{enc['label']}, {'5.1' if surround else 'stereo'} sound" if enc else "original video and sound"
+        what = (f"{enc['label']}, {'59.94' if source.get('fps') == '60000/1001' else '29.97'} fps, "
+                f"{'5.1' if surround else 'stereo'} sound") if enc else "original video and sound"
         print(f"[ExportWorker] Starting export {job_id} -> {output_path.name} ({what}"
               f"{f', leaving out {len(cut_now)} commercial breaks' if cut_now else ''})")
         save_export_job({"job_id": job_id, "status": "downloading", "progress": 0.0, "error": None})
