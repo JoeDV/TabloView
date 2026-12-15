@@ -1209,10 +1209,10 @@ class TranscodeManager:
         joined before the encoder sees them, so every join starts cleanly, with any encoder. Cutting
         the converted file afterwards left the first second after each break blocky (x264's forced
         keyframe still let the next frames refer back past it; Jeopardy!, 2026-11-18)."""
-        deint = "bwdif=mode=send_frame:deint=interlaced"
+        deint = "bwdif=mode=send_frame:deint=interlaced,fps=30000/1001"
         mix = "aresample=async=1:ochl=5.1(side)" if surround else "aresample=async=1:ochl=stereo:clev=1.0:slev=0.6"
         if enc is None:
-            video, audio_filter = ["-c:v", "copy"], []
+            video, audio_filter = ["-map", "0:v:0", "-map", "0:a:0?", "-c:v", "copy"], []
         elif cuts:
             pieces = TranscodeManager.kept_pieces(cuts)
             n = len(pieces)
@@ -1230,7 +1230,7 @@ class TranscodeManager:
                      *enc["args"], *encoders.pix_fmt_args(enc)]
             audio_filter = []
         else:
-            video = encoders.video_args(enc, deint)
+            video = ["-map", "0:v:0", "-map", "0:a:0?", *encoders.video_args(enc, deint)]
             audio_filter = ["-af", mix]
         return [
             FFMPEG_PATH,
@@ -1241,6 +1241,7 @@ class TranscodeManager:
             *(["-readrate", f"{readrate:g}"] if readrate else []),
             "-i", playlist_url,
             *video,
+            "-sn", "-dn",
             *audio_filter,
             *(["-c:a", "copy"] if enc is None else
               ["-c:a", "aac", "-b:a", "384k", "-ac", "6", "-ar", "48000"] if surround else
@@ -1461,6 +1462,25 @@ class TranscodeManager:
             return None
         return round(min(99.0, done / expected_duration * 100), 1)
 
+    @classmethod
+    def export_video_dropped(cls, stderr: str, expected_duration: int = 0) -> Optional[str]:
+        """Detect when a converted export stopped encoding video partway through while audio kept
+        muxing to the end (e.g. a hardware encoder choking on a mid-stream resolution switch,
+        leaving 1:30 of video + 28 min of audio-only). Returns a short reason, or None if OK."""
+        if not stderr:
+            return None
+        v_match = re.findall(r"\bvideo:(\d+)k?i?B\b", stderr, re.I)
+        if v_match and int(v_match[-1]) == 0:
+            return "Export produced no video frames"
+        done = cls.export_seconds(stderr) or 0.0
+        frames_found = re.findall(r"\bframe=\s*(\d+)", stderr)
+        if done >= 120 and frames_found:
+            frames = int(frames_found[-1])
+            # Broadcast TV is ~24-60 fps; under 10 fps average means video stopped encoding partway
+            if frames < done * 10:
+                return f"Video stopped encoding partway through ({frames} frames for {round(done)} s)"
+        return None
+
     @staticmethod
     def export_stalled(now: float, last_change: float, fed_at: Optional[float], limit: float = EXPORT_STALL_SECONDS) -> bool:
         """No progress for `limit` seconds. Progress is FFmpeg writing more, or (read through TabloView)
@@ -1571,6 +1591,19 @@ class TranscodeManager:
                                  "completed_at": datetime.now(timezone.utc).isoformat()})
                 return True
             if (proc.returncode == 0 or stalled == "near_end") and part_path.exists() and part_path.stat().st_size:
+                if enc is not None:
+                    dropped = self.export_video_dropped(stderr, expected_duration)
+                    if dropped:
+                        print(f"[ExportWorker] Export {job_id}: {dropped}")
+                        if not last_try:
+                            return False  # retry on CPU (x264)
+                        save_export_job({
+                            "job_id": job_id,
+                            "status": "failed",
+                            "error": dropped,
+                            "completed_at": datetime.now(timezone.utc).isoformat()
+                        })
+                        return True
                 save_export_job({"job_id": job_id, "status": "downloading", "progress": 99.0})
                 if output_path.exists():
                     # Something else saved a file under this name meanwhile: never write over it

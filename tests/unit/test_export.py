@@ -54,6 +54,28 @@ class ExportTests(unittest.TestCase):
         self.assertIsNone(TranscodeManager.export_progress("starting", 1800))
         self.assertIsNone(TranscodeManager.export_progress(tail, 0))
 
+    def test_export_maps_video_audio_and_strips_data_tracks(self):
+        enc = encoders.for_export(encoders.cpu_fallback())
+        for choice in (None, enc):
+            cmd = TranscodeManager.export_cmd("http://tablo/p.m3u8", Path("o.part.ts"), choice)
+            self.assertIn("-sn", cmd)
+            self.assertIn("-dn", cmd)
+            self.assertIn("0:v:0", cmd)
+            self.assertIn("0:a:0?", cmd)
+        cmd = TranscodeManager.export_cmd("http://tablo/p.m3u8", Path("o.part.ts"), enc)
+        self.assertIn("fps=30000/1001", cmd[cmd.index("-vf") + 1])
+
+    def test_detects_dropped_video_on_converted_export(self):
+        # 28-minute export with only 2,700 frames (~90 s of video, rest audio-only)
+        bad = "frame= 2700 fps=119 q=26.0 Lsize=   63795KiB time=00:28:00.00 bitrate= 311.0kbits/s\nvideo:32000KiB audio:30000KiB\n"
+        self.assertIsNotNone(TranscodeManager.export_video_dropped(bad, 1680))
+        # Zero video bytes reported by FFmpeg
+        no_vid = "video:0KiB audio:30000KiB subtitle:0KiB\n"
+        self.assertIsNotNone(TranscodeManager.export_video_dropped(no_vid, 1800))
+        # Healthy 28-minute export at 29.97 fps (~50,350 frames)
+        good = "frame=50350 fps=120 q=26.0 Lsize=  920000KiB time=00:28:00.00 bitrate=4486.0kbits/s\nvideo:880000KiB audio:39000KiB\n"
+        self.assertIsNone(TranscodeManager.export_video_dropped(good, 1680))
+
 
 class CancelExportTests(unittest.TestCase):
     """Exports can be cancelled (one got stuck on Ubuntu and held up the rest of the queue)."""
