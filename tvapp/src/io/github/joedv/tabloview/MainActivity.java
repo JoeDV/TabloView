@@ -4,7 +4,10 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.SharedPreferences;
 import android.graphics.Color;
+import android.content.DialogInterface;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.InputType;
 import android.view.KeyEvent;
 import android.view.WindowManager;
@@ -37,13 +40,20 @@ import java.util.regex.Pattern;
  * TabloView on a TV: the TV view of TabloView running on the PC (http://<PC>:7070/tv), full screen.
  * The remote's arrows and OK reach the page as key presses (no pointer); Back goes back through
  * the page and leaves the app from its first screen; Menu changes the PC's address. The PC's
- * address is found on the home network the first time, or typed.
+ * address is found on the home network the first time, or typed. When TabloView can't be reached
+ * (the PC asleep, the phone or TV off the home network), the app keeps checking and opens it again
+ * by itself once it answers; Back on any of these questions goes back a step or leaves the app.
  */
 public class MainActivity extends Activity {
     static final int PORT = 7070;
     private WebView web;
     private SharedPreferences prefs;
     private AlertDialog dialog;
+    /** TabloView couldn't be reached: the "Can't reach TabloView" question is up (or one opened from it) */
+    private boolean lost;
+    private AlertDialog lostDialog;
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final Runnable watch = this::checkLost;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -74,6 +84,8 @@ public class MainActivity extends Activity {
     }
 
     private void open(String address) {
+        lost = false;
+        handler.removeCallbacks(watch);
         web.loadUrl(address + "/tv");
         web.requestFocus();
     }
@@ -92,12 +104,13 @@ public class MainActivity extends Activity {
                 .setTitle("Finding TabloView")
                 .setMessage("Looking for the computer running TabloView on your home network…")
                 .setNegativeButton("Type the address", (d, w) -> ask())
-                .setCancelable(false)
+                .setOnCancelListener(backOut)
                 .show();
+        final AlertDialog looking = dialog;
         new Thread(() -> {
             List<String[]> found = scan();
             runOnUiThread(() -> {
-                if (dialog == null || !dialog.isShowing()) return;  // typing the address instead
+                if (dialog != looking || !dialog.isShowing()) return;  // typing the address instead, or Back
                 dismiss();
                 if (found.isEmpty()) notFound();
                 else confirm(found);
@@ -111,7 +124,7 @@ public class MainActivity extends Activity {
         AlertDialog.Builder b = new AlertDialog.Builder(this)
                 .setTitle(found.size() == 1 ? "Found TabloView" : "Found TabloView on " + found.size() + " computers")
                 .setNegativeButton("Type the address", (d, w) -> ask())
-                .setCancelable(false);
+                .setOnCancelListener(backOut);
         if (found.size() == 1) {
             String[] f = found.get(0);
             b.setMessage(describe(f) + "\n\nIs that the computer running your TabloView?")
@@ -138,7 +151,7 @@ public class MainActivity extends Activity {
                         + "in TabloView (Settings → Desktop & network on the computer).")
                 .setPositiveButton("Look again", (d, w) -> find())
                 .setNegativeButton("Type the address", (d, w) -> ask())
-                .setCancelable(false)
+                .setOnCancelListener(backOut)
                 .show();
     }
 
@@ -156,23 +169,59 @@ public class MainActivity extends Activity {
                 .setView(input)
                 .setPositiveButton("Connect", (d, w) -> use(normalize(input.getText().toString())))
                 .setNeutralButton("Find it for me", (d, w) -> find())
-                .setCancelable(now != null)
+                .setOnCancelListener(backOut)
                 .show();
     }
 
     private void cantReach() {
         web.loadUrl("about:blank");
+        lost = true;
+        showLost();
+        handler.removeCallbacks(watch);
+        handler.postDelayed(watch, 5000);
+    }
+
+    private void showLost() {
         dismiss();
-        dialog = new AlertDialog.Builder(this)
+        dialog = lostDialog = new AlertDialog.Builder(this)
                 .setTitle("Can't reach TabloView")
                 .setMessage("TabloView didn't answer at " + prefs.getString("address", "") + ". Check that the computer "
                         + "running it is on and awake, and that network access is turned on in TabloView.")
                 .setPositiveButton("Try again", (d, w) -> open(prefs.getString("address", "")))
                 .setNeutralButton("Find it again", (d, w) -> find())
                 .setNegativeButton("Type the address", (d, w) -> ask())
-                .setCancelable(false)
+                .setOnCancelListener(d -> finish())
                 .show();
     }
+
+    /** While TabloView can't be reached, ask it every few seconds (in the background, so the question
+     *  stays put) and open it again as soon as it answers, unless another question is being answered.
+     *  Coming back to the app (after reconnecting the Wi-Fi, say) asks at once. */
+    private void checkLost() {
+        if (!lost) return;
+        final String address = prefs.getString("address", "");
+        new Thread(() -> {
+            boolean back = tabloViewName(address.replaceFirst("^http://", "")) != null;
+            runOnUiThread(() -> {
+                if (!lost || isFinishing()) return;
+                if (back && dialog == lostDialog && dialog != null && dialog.isShowing()) {
+                    dismiss();
+                    open(address);
+                } else {
+                    handler.removeCallbacks(watch);
+                    handler.postDelayed(watch, 5000);
+                }
+            });
+        }).start();
+    }
+
+    /** Back on a question: to "Can't reach TabloView" if that's where it came from, to the page if one
+     *  is showing, otherwise out of the app (nothing to go back to). */
+    private final DialogInterface.OnCancelListener backOut = d -> {
+        dialog = null;
+        if (lost) showLost();
+        else if (prefs.getString("address", null) == null) finish();
+    };
 
     private void dismiss() {
         if (dialog != null && dialog.isShowing()) dialog.dismiss();
@@ -227,7 +276,8 @@ public class MainActivity extends Activity {
     private static String tabloViewName(String host) {
         HttpURLConnection c = null;
         try {
-            c = (HttpURLConnection) new URL("http://" + host + ":" + PORT + "/api/lan/status").openConnection();
+            String where = host.matches(".*:\\d+$") ? host : host + ":" + PORT;
+            c = (HttpURLConnection) new URL("http://" + where + "/api/lan/status").openConnection();
             c.setConnectTimeout(700);
             c.setReadTimeout(1500);
             if (c.getResponseCode() != 200) return null;
@@ -297,6 +347,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onPause() {
         super.onPause();
+        handler.removeCallbacks(watch);
         web.onPause();
         CookieManager.getInstance().flush();
     }
@@ -305,10 +356,16 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         web.onResume();
+        if (lost) {
+            handler.removeCallbacks(watch);
+            handler.post(watch);
+        }
     }
 
     @Override
     protected void onDestroy() {
+        handler.removeCallbacks(watch);
+        lost = false;
         dismiss();
         web.destroy();
         super.onDestroy();
