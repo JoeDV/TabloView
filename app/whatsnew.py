@@ -13,6 +13,16 @@ from .settings import load_settings, save_settings
 
 # Newest first. Keep in step with packaging/release-notes.txt and the Store listing's "What's new".
 NOTES: Dict[str, List[str]] = {
+    "1.5.4": [
+        "Live TV jumps to a day: on the computer, pick it beside the Now arrows; on a TV, use the Day button or ⏩ and ⏪ on the remote. The guide's two weeks are a press or two away instead of dozens.",
+        "Pages load much faster and download far less: Home, the Guide and Scheduled went from several megabytes of pictures to under one, and Live TV no longer holds up the rest of TabloView while it loads.",
+        "Settings opened on another device say which settings belong to the PC and are the same everywhere, and mark the few each device keeps for itself.",
+        "Exports from 720p channels like ABC and FOX keep their smooth 59.94 frames a second, and an export that comes out without a picture is made again on the CPU.",
+        "The TV app (version 1.3): Back works on the Can't reach TabloView screens, and the app reconnects by itself once the computer answers again.",
+        "Fixed: TabloView could stop answering for a few seconds each time the commercial finder finished a recording.",
+        "Fixed: show titles with letters like Á or Í could make Record from here fail, and exports lose their 5.1 sound.",
+        "Fixed: the intro's chimes could stutter on a Google TV.",
+    ],
     "1.5.3": [
         "With Allow other devices on my network turned on, phones, tablets and other computers can open TabloView at http://tabloview.local:7070 instead of the PC's number address, and the name keeps working when your router gives the PC a new address. Settings shows it, with the number address for devices where the name doesn't work.",
         "A new intro when TabloView updates, drawn sharply on any screen from a laptop to a 4K TV, with chimes where your browser allows sound (always in the TV app). Any key or click skips it.",
