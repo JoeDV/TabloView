@@ -109,6 +109,10 @@ Store copies get updates from the Store; TabloView asks the Store whether one is
 - **Frontend**: a dependency-free single-page app in `static/`.
 - **Security**: state-changing API calls need an `X-TabloView` header and a local or IP Host header, so other websites can't drive the API; other devices on the network need the PIN.
 
+## Support
+
+TabloView is free. If it's useful to you, you can [buy me a coffee on Ko-fi](https://ko-fi.com/joedelvecchio).
+
 ## License and third-party software
 
 TabloView is licensed under the GPL-3.0 (see `LICENSE`). The Windows app bundles:
