@@ -199,7 +199,7 @@ def find_recording(job: Dict[str, Any]) -> Optional[Dict[str, Any]]:
 
 def probe(path: Path) -> Dict[str, Any]:
     """The exported file's picture size, frame rate and sound channels (from FFmpeg's own report)."""
-    proc = subprocess.run([FFMPEG_PATH, "-hide_banner", "-i", str(path)], capture_output=True, text=True,
+    proc = subprocess.run([FFMPEG_PATH, "-hide_banner", "-i", str(path)], capture_output=True, text=True, encoding="utf-8", errors="replace",
                           creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0)
     text = proc.stderr
     info: Dict[str, Any] = {"width": 1280, "height": 720, "fps": 30.0, "surround": False}
@@ -255,7 +255,7 @@ def join(job: Dict[str, Any], exported: Path) -> Path:
     enc = encoders.for_export(encoders.choose("auto"))
     info = probe(exported)
     for attempt in (enc, encoders.for_export(encoders.cpu_fallback())):
-        proc = subprocess.run(join_cmd(before, exported, out, info, attempt), capture_output=True, text=True,
+        proc = subprocess.run(join_cmd(before, exported, out, info, attempt), capture_output=True, text=True, encoding="utf-8", errors="replace",
                               creationflags=LOW_PRIORITY)
         if proc.returncode == 0 and out.exists() and out.stat().st_size > 0:
             break

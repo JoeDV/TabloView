@@ -461,7 +461,7 @@ class TranscodeManager:
         """The stream's video codec (e.g. 'h264', 'mpeg2video'), or None if it can't be read quickly."""
         def run() -> str:
             try:
-                return subprocess.run([FFMPEG_PATH, "-hide_banner", "-i", url], capture_output=True, text=True,
+                return subprocess.run([FFMPEG_PATH, "-hide_banner", "-i", url], capture_output=True, text=True, encoding="utf-8", errors="replace",
                                       timeout=10, creationflags=NO_WINDOW).stderr
             except Exception:
                 return ""
@@ -610,7 +610,7 @@ class TranscodeManager:
             if sess.relay:
                 input_url = sess.relay.url
         sess.growing = growing and not live
-        plan =await asyncio.to_thread(self._video_plan, passthrough, away, captions)
+        plan = await asyncio.to_thread(self._video_plan, passthrough, away, captions)
         if not frame_previews:
             plan = {**plan, "frame_previews": False}
         if plan["smooth"] and (self.smooth_live_too_slow if live else self.smooth_recordings_too_slow):
@@ -1155,7 +1155,7 @@ class TranscodeManager:
         """The sound's channel layout ('5.1(side)', 'stereo'..., or '') and the picture's frames a second
         (0.0 when unknown) at the start of this address."""
         try:
-            err = subprocess.run([FFMPEG_PATH, "-hide_banner", "-i", url], capture_output=True, text=True,
+            err = subprocess.run([FFMPEG_PATH, "-hide_banner", "-i", url], capture_output=True, text=True, encoding="utf-8", errors="replace",
                                  timeout=20, creationflags=NO_WINDOW).stderr
         except Exception:
             return {"layout": "", "fps": 0.0}
@@ -1419,7 +1419,7 @@ class TranscodeManager:
     def ts_start_time(path: Path) -> float:
         """Where a .ts file's timestamps start (FFmpeg's own start at about 1.4 s)."""
         try:
-            err = subprocess.run([FFMPEG_PATH, "-hide_banner", "-i", str(path)], capture_output=True, text=True,
+            err = subprocess.run([FFMPEG_PATH, "-hide_banner", "-i", str(path)], capture_output=True, text=True, encoding="utf-8", errors="replace",
                                  timeout=30, creationflags=NO_WINDOW).stderr
         except Exception:
             return 0.0

@@ -1286,7 +1286,10 @@ async def analyze(ep: Dict[str, str]) -> Optional[str]:
     hists, blacks = feats["hists"], feats["blacks"]
     how: Dict[str, str] = {}
     rating = feats.get("rating") or []
-    breaks = find_breaks(hists, blacks, feats["corners"], feats["quiet"], ep.get("program_end"), how, feats.get("eye"), rating)
+    # Off the event loop: 1-3 s of arithmetic for an hour (more for one just read), and TabloView answered
+    # nothing meanwhile, pages or video
+    breaks = await asyncio.to_thread(find_breaks, hists, blacks, feats["corners"], feats["quiet"], ep.get("program_end"),
+                                     how, feats.get("eye"), rating)
     # With the user's Anthropic key: Claude's reading of the previews, on these black frames (and, as
     # for the finder's own, never over the show's rating box: Claude sees a picture every 10 s, the box
     # can show for 3)

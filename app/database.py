@@ -1544,9 +1544,24 @@ def clear_stale_schedule_rules(category: str, scheduled_paths: List[str]) -> int
         return len(stale)
 
 
+# Guide times are stored as text ("2026-12-15T22:00Z"), and the exact checks go through datetime(),
+# which no index can serve: every airing in the guide was read for each window. A range on the text
+# itself, wide enough for the longest airing, lets the index find the few hundred that matter first
+# (the exact checks then run on those). Text from these prefixes sorts before any time in that minute.
+LONGEST_AIRING_DAYS = 2
+
+
+def _minute(dt: datetime) -> str:
+    """A time as stored, to the minute, in UTC (a time without a zone is UTC, as get_epg_schedule takes it)."""
+    return (dt if dt.tzinfo is None else dt.astimezone(timezone.utc)).strftime("%Y-%m-%dT%H:%M")
+
+
 def get_live_airings_for_channels() -> Dict[str, Dict[str, Any]]:
     """Return 'now playing' and 'next up' broadcasts for all channels from the guide cache."""
-    now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    now_dt = datetime.now(timezone.utc)
+    now_iso = now_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+    earliest = _minute(now_dt - timedelta(days=LONGEST_AIRING_DAYS))
+    soon, later = _minute(now_dt + timedelta(minutes=1)), _minute(now_dt + timedelta(days=LONGEST_AIRING_DAYS))
     result: Dict[str, Dict[str, Any]] = {}
 
     with get_connection() as conn:
@@ -1555,10 +1570,11 @@ def get_live_airings_for_channels() -> Dict[str, Dict[str, Any]]:
             SELECT channel_call_sign, channel_network, show_title, episode_title, 
                    season_number, episode_number, air_datetime, duration, qualifiers
             FROM guide_airings
-            WHERE datetime(air_datetime) <= datetime(?) 
+            WHERE air_datetime >= ? AND air_datetime < ?
+              AND datetime(air_datetime) <= datetime(?)
               AND datetime(air_datetime, '+' || duration || ' seconds') >= datetime(?)
             ORDER BY air_datetime DESC
-        """, (now_iso, now_iso)).fetchall()
+        """, (earliest, soon, now_iso, now_iso)).fetchall()
 
         for r in now_rows:
             cs = (r["channel_call_sign"] or "").strip()
@@ -1593,9 +1609,9 @@ def get_live_airings_for_channels() -> Dict[str, Dict[str, Any]]:
             SELECT channel_call_sign, show_title, episode_title, 
                    season_number, episode_number, air_datetime, duration
             FROM guide_airings
-            WHERE datetime(air_datetime) > datetime(?)
+            WHERE air_datetime >= ? AND air_datetime < ? AND datetime(air_datetime) > datetime(?)
             ORDER BY air_datetime ASC
-        """, (now_iso,)).fetchall()
+        """, (_minute(now_dt), later, now_iso)).fetchall()
 
         for r in next_rows:
             cs = (r["channel_call_sign"] or "").strip()
@@ -1646,10 +1662,12 @@ def get_epg_schedule(hours: int = 6, start_iso: Optional[str] = None) -> Dict[st
                    g.genres AS show_genres, g.category AS show_category
             FROM guide_airings ga
             LEFT JOIN guide_shows g ON g.path = ga.series_path
-            WHERE datetime(ga.air_datetime, '+' || ga.duration || ' seconds') > datetime(?)
+            WHERE ga.air_datetime >= ? AND ga.air_datetime < ?
+              AND datetime(ga.air_datetime, '+' || ga.duration || ' seconds') > datetime(?)
               AND datetime(ga.air_datetime) < datetime(?)
             ORDER BY ga.air_datetime ASC
-        """, (start_str, end_str)).fetchall()
+        """, (_minute(dt_start - timedelta(days=LONGEST_AIRING_DAYS)), _minute(dt_end + timedelta(minutes=1)),
+              start_str, end_str)).fetchall()
 
         by_channel: Dict[str, List[Dict[str, Any]]] = {}
         by_identifier: Dict[str, List[Dict[str, Any]]] = {}
