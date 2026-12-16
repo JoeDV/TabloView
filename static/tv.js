@@ -766,7 +766,12 @@ const guideStart = (page = state.guidePage || 0) => Math.floor(Date.now() / 1800
 // listing loads the next page, ◀ past its first comes back. Each page is drawn on its own, so a long
 // look ahead costs a Fire Stick no more than the first page. Back on the same channel's row
 async function guidePage(dir, chId) {
-  const page = (state.guidePage || 0) + dir;
+  return guideGo((state.guidePage || 0) + dir, chId, dir > 0 ? 'first' : 'last');
+}
+
+// Another page of the Guide, on this channel's row: its first or last listing ('first', 'last'), or
+// what's on at the time being looked at, a day later or earlier ('day')
+async function guideGo(page, chId, land, at, seq) {
   if (page < 0 || page >= GUIDE_PAGES) return;
   try {
     if (page > 0) {
@@ -782,13 +787,68 @@ async function guidePage(dir, chId) {
     await choose("Couldn't load the Guide", err.message, [{ label: 'OK', value: 1 }]);
     return;
   }
+  if (seq !== undefined && seq !== guideDaySeq) return;  // (a later ⏩ is on its way)
   state.guidePage = page;
   await showLive();
   const row = [...document.querySelectorAll('#epg .g-row')].find(r => r.dataset.ch === chId);
   const cells = row ? [...row.querySelectorAll('.g-cell')] : [];
-  const target = dir > 0 ? cells[0] : cells[cells.length - 1];
-  if (target) { state.guideAt = Number(target.dataset.start); focusEl(target); }
+  const target = land === 'day' ? (cells.find(c => Number(c.dataset.start) <= at && at < Number(c.dataset.end)) || cells[0])
+    : land === 'first' ? cells[0] : cells[cells.length - 1];
+  if (target) { state.guideAt = land === 'day' ? at : Number(target.dataset.start); focusEl(target); }
+  else focusEl(document.querySelector('#epg .g-cell'));
 }
+
+// A day at a time (a forum user thought the Guide stopped at 24 hours: two weeks was 56 presses of ▶
+// past a row's end): the Day button's list, or ⏩ / ⏪ in the Guide. Same time of day, same channel
+const GUIDE_DAY_PAGES = 24 / GUIDE_HOURS;
+
+function guideWhere() {
+  const cur = document.activeElement;
+  const cell = cur && cur.closest && cur.closest('#epg .g-cell');
+  const row = cell ? cell.closest('.g-row') : document.querySelector('#epg .g-row');
+  const at = cell ? (state.guideAt ?? Number(cell.dataset.start)) : guideStart();
+  return { ch: row ? row.dataset.ch : null, at };
+}
+
+// (presses while a day is loading add up: four quick ⏩ go four days on)
+let guideDayGoing = null;
+let guideDaySeq = 0;
+
+async function guideDay(days) {
+  if (!document.querySelector('#epg')) return;
+  const from = guideDayGoing ? guideDayGoing.page : (state.guidePage || 0);
+  const last = (GUIDE_PAGES / GUIDE_DAY_PAGES - 1) * GUIDE_DAY_PAGES;  // the last day, at this time of day
+  const page = Math.min(last, Math.max(0, from + days * GUIDE_DAY_PAGES));
+  if (page === from) return;
+  const { ch, at } = guideDayGoing || guideWhere();
+  const going = guideDayGoing = { page, ch, at: at + (page - from) * GUIDE_HOURS * 3600000 };
+  try {
+    await guideGo(page, going.ch, 'day', going.at, ++guideDaySeq);
+  } finally {
+    if (guideDayGoing === going) guideDayGoing = null;
+  }
+}
+
+async function pickGuideDay() {
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  const shown = Math.floor((guideStart() - today.getTime()) / 86400000);
+  const days = Array.from({ length: GUIDE_PAGES / GUIDE_DAY_PAGES }, (_, n) => {
+    const d = new Date(today); d.setDate(today.getDate() + n);
+    const label = n === 0 ? 'Today' : n === 1 ? 'Tomorrow' : d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+    return { label, value: n, primary: n === shown };
+  });
+  const asked = choose('Go to a day', 'The Guide shows that day from this time. ⏩ and ⏪ on the remote move a day too.', days);
+  const list = document.querySelector('#dialog .dialog-actions');
+  if (list) list.classList.add('day-grid');  // (in even columns, for moving with the arrows)
+  const n = await asked;
+  if (n === null || n === undefined) return;
+  guideDay(n - shown);
+}
+
+const guideDayLabel = () => {
+  const l = fmt.dayLabel(guideStart());
+  return l === 'Today' || l === 'Tomorrow' ? l : fmt.day(guideStart());
+};
 
 // Back to the Guide's first page (another tab or group, or a page that's gone by)
 function guideFromNow() { state.guidePage = 0; state.guideLater = null; }
@@ -812,7 +872,8 @@ async function showLive() {
     const tabs = (act, value, label, on) => `<button class="btn f ${on ? 'primary' : ''}" data-act="${act}" data-tab="${value}" data-key="${act}-${value}">${label}</button>`;
     setScreen(`<div class="mini-top"><div class="mini-info" id="miniInfo"></div></div>
       <div class="subtabs">${tabs('live-tab', 'ota', 'Antenna', state.liveTab === 'ota')}${tabs('live-tab', 'fast', 'Streaming', state.liveTab === 'fast')}${((state.live && state.live.channels) || []).some(c => c.kind === 'extra') || (state.live && state.live.extra_left_out) ? tabs('live-tab', 'extra', 'More', state.liveTab === 'extra') : ''}
-        <span class="gap"></span><span class="dim mini-hint">OK on what's on now watches it · Back for full screen</span></div>
+        <span class="gap"></span><span class="dim mini-hint">OK on what's on now watches it · Back for full screen</span>
+        ${groups || !liveChannels().length ? '' : `<button class="btn f" data-act="g-day" data-key="g-day">${esc(guideDayLabel())} ▾</button>`}</div>
       ${groups ? groupList(groups) : !liveChannels().length ? '<div class="empty">No channels here.</div>' : guideGrid()}`, '#/live');
     if (groups) state.tvGroupsShown = true;
     guideBox.info();
@@ -822,6 +883,7 @@ async function showLive() {
   const tab = (act, key, value, label, on) => `<button class="btn f ${on ? 'primary' : ''}" data-act="${act}" data-${key}="${value}" data-key="${act}-${value}">${label}</button>`;
   setScreen(`<div class="subtabs">
       ${tab('live-tab', 'tab', 'ota', 'Antenna', state.liveTab === 'ota')}${tab('live-tab', 'tab', 'fast', 'Streaming', state.liveTab === 'fast')}${((state.live && state.live.channels) || []).some(c => c.kind === 'extra') || (state.live && state.live.extra_left_out) ? tab('live-tab', 'tab', 'extra', 'More', state.liveTab === 'extra') : ''}<span class="gap"></span>
+      ${view === 'guide' && !groups && liveChannels().length ? `<button class="btn f" data-act="g-day" data-key="g-day">${esc(guideDayLabel())} ▾</button>` : ''}
       ${tab('live-view', 'view', 'list', 'On now', view === 'list')}${tab('live-view', 'view', 'guide', 'Guide', view === 'guide')}
     </div>
     ${noInternet() ? `<div class="offline-note">No internet connection. This is the channel list from before it went, and streaming channels can't play until it's back. Antenna channels still play.</div>` : ''}
@@ -2502,6 +2564,7 @@ function onKey(e) {
   if (player.open && player.mini && $('#dialog').classList.contains('hidden')) {
     if (isBack(e) || isGuideKey(e)) { e.preventDefault(); guideBox.close(); return; }
     if (k === 'MediaPlayPause' || k === ' ') { e.preventDefault(); player.togglePlay(); return; }
+    if (k === 'MediaFastForward' || k === 'MediaRewind') { e.preventDefault(); guideDay(k === 'MediaFastForward' ? 1 : -1); return; }
   } else if (player.open && $('#dialog').classList.contains('hidden')) {
     // Picking a second channel: ▲ ▼ through the list, ◀ ▶ a list at a time, OK adds it, Back cancels
     if (dual.picking) {
@@ -2560,6 +2623,10 @@ function onKey(e) {
 
   const dirs = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right' };
   if (dirs[k]) { e.preventDefault(); move(dirs[k]); return; }
+  // ⏩ / ⏪ in the Guide: a day later or earlier
+  if ((k === 'MediaFastForward' || k === 'MediaRewind') && $('#epg') && $('#dialog').classList.contains('hidden')) {
+    e.preventDefault(); guideDay(k === 'MediaFastForward' ? 1 : -1); return;
+  }
   const pages = { PageUp: 'up', PageDown: 'down', ChannelUp: 'up', ChannelDown: 'down' };
   if (pages[k] && !(e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) { e.preventDefault(); pageMove(pages[k]); return; }
   // OK presses what's highlighted, without relying on the browser to turn Enter into a click
@@ -2630,6 +2697,7 @@ function onClick(e) {
     showLive();
   }
   else if (act === 'g-air') guideAiring(el.dataset.ch, Number(el.dataset.i));
+  else if (act === 'g-day') pickGuideDay();
   else if (act === 'alert') alertAiring(Number(el.dataset.i));
   else if (act === 'phone-remote') phoneDialog();
   else if (act === 'switch-profile') switchProfile();

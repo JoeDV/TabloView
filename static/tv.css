@@ -252,6 +252,8 @@ h2 { font-size: 1.7vw; margin: 2.4vw 0 1.2vw; color: var(--dim); font-weight: 60
 .dialog-title { font-size: 2vw; font-weight: 700; }
 .dialog-text { color: var(--dim); margin-top: 1vw; line-height: 1.45; }
 .dialog-actions { display: flex; gap: 1.2vw; margin-top: 2vw; flex-wrap: wrap; }
+.dialog-actions.day-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.8vw; }
+.dialog-actions.day-grid .btn { justify-content: center; text-align: center; white-space: nowrap; padding-left: 0.6vw; padding-right: 0.6vw; }
 .pin-input { width: 100%; margin-top: 1.6vw; padding: 1vw 1.4vw; font: inherit; font-size: 2.4vw; letter-spacing: 1vw; text-align: center;
   color: var(--text); background: var(--surface-2); border: 0.2vw solid transparent; border-radius: var(--radius); }
 .pin-input:focus { border-color: var(--focus); outline: none; }

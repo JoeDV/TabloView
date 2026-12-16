@@ -3073,6 +3073,7 @@ PAGES.live = async (r, token) => {
         <button data-action="epg-now" class="${state.epgOffset === 0 ? 'active' : ''}">Now</button>
         <button data-action="epg-shift" data-dir="1" title="Later">${icon('next', 15)}</button>
       </div>
+      <select class="select select-sm" data-change="epg-day" id="epgDay" title="Jump to a day (the guide has about two weeks)">${epgDayOptions()}</select>
       <span class="muted" id="epgDate"></span>
       <div class="grow"></div>
       <div class="input-search live-search">${icon('search', 15)}<input class="input" data-input="epg-q" placeholder="Find a channel or show" value="${esc(state.epgQuery)}"></div>
@@ -3445,6 +3446,33 @@ async function hideExtraGroup(group, hidden) {
   } catch (err) { toast(err.message, 'error'); }
 }
 
+// The day picker: today and the next 13 days (the Tablo's guide runs about two weeks). Picking a day
+// shows it from this time of day, as the arrows would after a day's worth of presses (a forum user
+// thought the grid stopped at 24 hours: two weeks was dozens of 3-hour clicks away)
+const EPG_DAYS = 14;
+
+function epgDayOptions() {
+  const today = new Date();
+  return Array.from({ length: EPG_DAYS }, (_, n) => {
+    const d = new Date(today); d.setDate(today.getDate() + n);
+    const label = n === 0 ? 'Today' : n === 1 ? 'Tomorrow'
+      : d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+    return `<option value="${n}">${label}</option>`;
+  }).join('');
+}
+
+// Which of the picker's days the grid is on (-1: before today or past the last one)
+function epgDayShown(windowStart) {
+  const start = new Date(windowStart);
+  if (isNaN(start)) return -1;
+  // The Now view starts half an hour back: count the day the grid is mostly showing
+  start.setMinutes(start.getMinutes() + 30);
+  const a = new Date(start.getFullYear(), start.getMonth(), start.getDate());
+  const t = new Date(); const b = new Date(t.getFullYear(), t.getMonth(), t.getDate());
+  const n = Math.round((a - b) / 86400000);
+  return n >= 0 && n < EPG_DAYS ? n : -1;
+}
+
 function epgStartParam() {
   if (!state.epgOffset) return '';
   // Pages line up with the Now view (which starts at the half hour before now), so the column
@@ -3532,7 +3560,12 @@ function renderEpg(scrollToNow = false) {
   const now = Date.now();
 
   const dateEl = $('#epgDate');
-  if (dateEl) dateEl.textContent = state.epgOffset ? `${fmt.dayLabel(window_start)} · ${fmt.time(window_start)}` : '';
+  // (the picker names the day; the date is written out only for a day it doesn't list)
+  const day = epgDayShown(window_start);
+  if (dateEl) dateEl.textContent = !state.epgOffset ? '' : day >= 0 ? `from ${fmt.time(window_start)}`
+    : `${fmt.dayLabel(window_start)} · ${fmt.time(window_start)}`;
+  const dayEl = $('#epgDay');
+  if (dayEl) dayEl.value = String(day);
 
   const big = bigMore();
   const page = big ? state.extraPage : null;
@@ -7408,6 +7441,13 @@ const CHANGES = {
   'ant-channel': el => {
     const c = antenna.channels().find(x => x.channel_id === el.value);
     if (c && antenna.sessionId) antenna.start(c);
+  },
+  'epg-day': el => {
+    const n = Number(el.value);
+    if (!(n >= 0)) return;
+    state.epgOffset = n * 24;
+    $$('[data-action="epg-now"]').forEach(b => b.classList.toggle('active', state.epgOffset === 0));
+    loadEpg(routeToken, true);
   },
   'library-sort': el => { state.library.sort = el.value; save('tv_lib_sort', el.value); renderLibraryGrid(); },
   'guide-category': el => { state.guide.category = el.value; loadGuide(routeToken); },
