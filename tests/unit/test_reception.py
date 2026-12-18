@@ -88,21 +88,28 @@ class MeterTests(unittest.TestCase):
 
     def test_thrown_away_frames_lower_the_score(self):
         self.start()
-        self.assertAlmostEqual(self.tick(extra=CORRUPT_VIDEO * 3), 90.0, delta=0.2)
-        self.assertAlmostEqual(self.tick(extra=CORRUPT_VIDEO * 15), 50.0, delta=0.2)
+        # Each hit also spoils the frames after it until the next full picture (a quarter second on
+        # average), at most one stretch per half second: 3 + 2 x 7.5 of 30 frames
+        self.assertAlmostEqual(self.tick(extra=CORRUPT_VIDEO * 3), 40.0, delta=0.2)
+        self.assertEqual(self.tick(extra=CORRUPT_VIDEO * 15), 0.0)
+
+    def test_one_hit_spoils_the_frames_after_it(self):
+        # Half a second of blocks used to count as 1 frame of 30 and showed as 97 (99-100 on the badge)
+        self.start()
+        self.assertAlmostEqual(self.tick(extra=PATCHED), 71.7, delta=0.2)
 
     def test_thrown_away_frames_arent_counted_twice(self):
-        # A thrown-away frame also leaves a gap in the timeline: half a second's frames lost is 50%, not 0%
+        # A thrown-away frame also leaves a gap in the timeline: it counts once, with the frames it spoils
         self.start()
-        self.assertAlmostEqual(self.tick(frames=15, extra=CORRUPT_VIDEO * 15), 50.0, delta=1)
+        self.assertAlmostEqual(self.tick(frames=29, extra=CORRUPT_VIDEO), 71.7, delta=1)
         for _ in range(5):
             self.tick()
-        self.assertGreater(self.report()["worst"]["score"], 45)
+        self.assertGreater(self.report()["worst"]["score"], 68)
 
     def test_frames_the_decoder_patched_count_as_damaged(self):
         # From a live WTHR session: damaged frames reach the decoder, which conceals the broken parts
         self.start()
-        self.assertAlmostEqual(self.tick(extra=PATCHED * 2), 93.3, delta=0.2)
+        self.assertAlmostEqual(self.tick(extra=PATCHED * 2), 43.3, delta=0.2)
 
     def test_audio_damage_doesnt_count_against_the_picture(self):
         audio = "[aist#0:1/ac3 @ 000002835f4c2f00] [dec:ac3 @ 000002835f4be000] corrupt decoded frame\n"
@@ -180,12 +187,27 @@ class MeterTests(unittest.TestCase):
         self.start()
         self.write(CORRUPT_VIDEO[:20])
         self.meter.sample(now=self.t + 0.5)
-        self.assertAlmostEqual(self.tick(extra=CORRUPT_VIDEO[20:]), 96.7, delta=0.2)
+        self.assertAlmostEqual(self.tick(extra=CORRUPT_VIDEO[20:]), 71.7, delta=0.2)
 
     def test_720p_channels_use_their_frame_rate(self):
         self.fps = 59.94
         self.start(size="1280x720", fps="59.94", out_fps="59.94")
-        self.assertAlmostEqual(self.tick(extra=CORRUPT_VIDEO * 6), 90.0, delta=0.2)
+        self.assertAlmostEqual(self.tick(extra=CORRUPT_VIDEO * 6), 40.0, delta=0.2)
+
+    def test_the_badge_holds_a_short_burst(self):
+        # The worst of the last 3 seconds, so one bad second isn't averaged away
+        self.start()
+        self.tick(extra=PATCHED)
+        for expected in (71, 71, 71):
+            self.tick()
+            self.assertEqual(self.report()["score"], expected)
+        self.tick()
+        self.assertEqual(self.report()["score"], 100)
+
+    def test_the_badge_shows_100_only_when_clean(self):
+        self.start()
+        self.meter.history[-1] = (self.meter.history[-1][0], 99.6)
+        self.assertEqual(self.report()["score"], 99)
 
     def test_history_is_five_minutes(self):
         self.start(seconds=400)

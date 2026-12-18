@@ -13,6 +13,16 @@ log as live TV is converted:
   copies and counts them as "dup").
 Each counts as a frame that didn't arrive intact.
 
+A damaged frame also spoils the frames after it: most frames are stored as changes from earlier ones,
+so the blocks carry on until the next full picture, while FFmpeg flags only the frame that was hit.
+Broadcasts send a full picture about every half second (GOP_SECONDS), so each hit counts with the
+frames after it until then: on average a quarter second's worth. Hits in the same stretch aren't
+counted twice: a second holds at most two stretches. (A forum user saw pixelated live TV while the
+meter showed 100: half a second of blocks had counted as 1 frame of 30.)
+
+What it can't see: broken data that still decodes without FFmpeg noticing (MPEG-2 has little error
+checking), which shows up as blocks with nothing logged.
+
 A pause in FFmpeg's progress isn't damage in itself: live TV comes from the Tablo in chunks of a few
 seconds, and a late chunk just means FFmpeg waits and then races through it (WTHR, 2026-10-20: every
 2 s pause was followed by exactly the frames due, 199 frames for 6.64 s of timeline). So a pause is
@@ -22,6 +32,7 @@ Score each second = share of the frames due that arrived intact. Read from the s
 nothing extra is asked of the Tablo.
 """
 
+import math
 import re
 import time
 from collections import deque
@@ -36,7 +47,8 @@ NO_SIGNAL_SECONDS = 5.0  # nothing for this long: the badge says No signal (abou
 # this many frames is frames lost.
 MISSING_STEP_FRAMES = 10
 WARMUP_SECONDS = 15.0  # FFmpeg copies frames at the start while lining video up with sound (115 on WTHR, until 11 s)
-BADGE_SECONDS = 3  # the badge shows the average of the last few seconds, so it doesn't flicker
+BADGE_SECONDS = 3  # the badge shows the worst of the last few seconds: a short burst stays up long enough to see
+GOP_SECONDS = 0.5  # a full picture about this often (broadcasts: 15 frames at 29.97, 30 at 59.94)
 
 _VIDEO = re.compile(r"Stream #0:(\d+)\S*: Video: .*?([\d.]+) fps")
 _OUT_VIDEO = re.compile(r"Output #0.*?Stream #0:\d+\S*: Video: .*?([\d.]+) fps", re.S)
@@ -156,7 +168,12 @@ class Meter:
                 self.missing_ref = total
         missing = missing_out * self.fps / self.out_fps  # in the broadcast's frames
         due = max(timeline * self.fps, 1.0)
-        score = round(100 * max(0.0, 1 - (corrupt + missing) / due), 1)
+        spoiled = 0.0
+        if corrupt:
+            # The frames after each hit until the next full picture (see the top of this file)
+            stretches = max(1, round(timeline / GOP_SECONDS))
+            spoiled = min(corrupt, stretches) * self.fps * GOP_SECONDS / 2
+        score = round(100 * max(0.0, 1 - (corrupt + spoiled + missing) / due), 1)
         self._add(self.quiet + [now], score)
         self.quiet, self.corrupt_waiting = [], 0
         return score
@@ -173,7 +190,7 @@ class Meter:
             badge = 0.0
         else:
             recent = [s for t, s in hist if now - t <= BADGE_SECONDS + 0.5] or [hist[-1][1]]
-            badge = round(sum(recent) / len(recent))
+            badge = math.floor(min(recent))  # 99.6 is 99: only a clean picture shows 100
         worst_t, worst = min(hist, key=lambda h: h[1])
         # Dropouts: times the picture went from watchable to breaking up badly or lost
         dropouts = sum(1 for (_, a), (_, b) in zip(hist, hist[1:]) if a >= 50 > b)
