@@ -4161,7 +4161,7 @@ PAGES.help = async (r, token) => {
       <div class="list"><div class="loading-line"><span class="spinner"></span>Loading…</div></div></div>`);
     let html;
     try {
-      const res = await fetch('/static/help.html?v=50');
+      const res = await fetch('/static/help.html?v=51');
       if (!res.ok) throw new Error(res.status);
       html = await res.text();
     } catch (err) { if (!stale(token)) view().querySelector('.list').outerHTML = errorState(err); return; }
@@ -4488,7 +4488,7 @@ PAGES.settings = async (r, token) => {
       ${info.listening_on_network && info.network_url ? `
         <div class="set-row set-row-stack">
           <div class="set-text"><div class="set-label">Open it on other devices</div>
-            <div class="set-desc">On this network: ${info.local_name_url ? `<b>${esc(info.local_name_url)}</b>, or <b>${esc(info.network_url)}</b> where that name doesn’t work` : `<b>${esc(info.network_url)}</b>`}. On Google TV or Fire TV, get the <b>TabloView app</b>: in the Downloader app, enter <b>${esc(info.network_url.replace(/^https?:\/\//, ''))}/app</b> (<a href="#/help?topic=help-tv">how</a>). On other TVs, open <b>${esc(info.network_url)}/tv</b> in the TV’s browser.</div>
+            <div class="set-desc">On this network: ${info.local_name_url ? `<b>${esc(info.local_name_url)}</b>, or <b>${esc(info.network_url)}</b> where that name doesn’t work` : `<b>${esc(info.network_url)}</b>`}. On Google TV or Fire TV, get the <b>TabloView app</b>: in the Downloader app, enter the code <b>1607400</b>, or <b>${esc(info.network_url.replace(/^https?:\/\//, ''))}/app</b> (<a href="#/help?topic=help-tv">how</a>). On other TVs, open <b>${esc(info.network_url)}/tv</b> in the TV’s browser.</div>
             <div id="lanAccess"></div></div>
         </div>
         ${setRow('Your phone as the remote', `For TabloView on the TV (the app, or TV view): buttons, channels and search, at <b>${esc(info.network_url)}/remote</b>. Add it to the phone’s home screen to keep it handy.`,

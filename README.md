@@ -29,7 +29,7 @@ Download **`TabloView-<version>-linux.tar.gz`** from the [latest release](https:
 
 ### On your TV (Google TV and Fire TV)
 
-TabloView keeps running on your PC or Mac, and the TV app shows it full screen with a remote-friendly layout: Home, the Library, the Guide, live TV and recordings. Turn on **Settings → Desktop & network → Network access** on the PC, then install **`TabloView-TV.apk`** on the TV with the Downloader app from `https://github.com/JoeDV/TabloView/releases/latest/download/TabloView-TV.apk`. Any other TV with a browser can open TabloView's address and choose **TV view**.
+TabloView keeps running on your PC or Mac, and the TV app shows it full screen with a remote-friendly layout: Home, the Library, the Guide, live TV and recordings. Turn on **Settings → Desktop & network → Network access** on the PC, then install **`TabloView-TV.apk`** on the TV with the Downloader app: enter the code **`1607400`** (or the full link, `https://github.com/JoeDV/TabloView/releases/latest/download/TabloView-TV.apk`). Any other TV with a browser can open TabloView's address and choose **TV view**.
 
 Your phone can be the remote: choose **Use your phone** in TV view's menu and scan the code.
 
