@@ -180,6 +180,11 @@ h2 { font-size: 1.7vw; margin: 2.4vw 0 1.2vw; color: var(--dim); font-weight: 60
 .player.started .player-back { display: none; }
 .osd { position: absolute; left: 0; right: 0; bottom: 0; padding: 6vw 4vw 3vw; background: linear-gradient(transparent, rgba(0,0,0,0.85)); transition: opacity 0.3s; }
 .player.idle .osd { opacity: 0; }
+/* The time, top right while the bar is up; not in the small picture over the Guide, nor with two channels (their names are there) */
+.osd-clock { position: absolute; top: 2.2vw; right: 3.5vw; padding: 0.3vw 1.1vw; border-radius: 2vw; background: rgba(0,0,0,0.55);
+  font-size: 1.8vw; font-weight: 600; transition: opacity 0.3s; }
+.player.idle .osd-clock { opacity: 0; }
+.player.mini .osd-clock, .player.dual .osd-clock { display: none; }
 .osd-title { font-size: 2.2vw; font-weight: 700; }
 .osd-sub { color: var(--dim); margin-top: 0.4vw; }
 .osd-bar { position: relative; height: 0.5vw; background: rgba(255,255,255,0.25); border-radius: 1vw; margin-top: 1.6vw; overflow: hidden; }

@@ -1057,6 +1057,22 @@ export const SUITES = {
     await b.ev(`${was === null ? `localStorage.removeItem('tv_start')` : `localStorage.setItem('tv_start', ${JSON.stringify(was)})`}; true`);
   },
 
+  // TV view: the time in the player while its bar is up (Michael2: OK showed no clock). Nothing plays
+  async tvclock(b, t) {
+    await b.send('Page.navigate', { url: `${BASE}/tv` });
+    await b.waitFor(`typeof player !== 'undefined' && $('#clock').textContent`, 30000);
+    const seen = `(() => { const c = $('#osdClock'); const r = c.getBoundingClientRect(); return r.width > 0 && getComputedStyle(c).opacity === '1' && c.textContent === $('#clock').textContent && c.textContent.length > 0; })()`;
+    await b.ev(`$('#player').classList.remove('hidden'); player.wake(); true`);
+    await sleep(500);
+    t.check('TV player: the time shows with the bar', await b.ev(seen));
+    await b.ev(`$('#player').classList.add('idle'); true`);
+    await sleep(500);
+    t.check('TV player: and fades with it', await b.ev(`getComputedStyle($('#osdClock')).opacity === '0'`));
+    await b.ev(`$('#player').classList.remove('idle'); $('#player').classList.add('dual'); true`);
+    t.check('TV player: not with two channels (their names are there)', await b.ev(`$('#osdClock').getBoundingClientRect().width === 0`));
+    await b.ev(`clearTimeout(player.idleTimer); $('#player').classList.remove('dual'); $('#player').classList.add('hidden'); true`);
+  },
+
   // TV view on a stick with 1 GB (most Fire TV Sticks): Add a channel is still offered, and says why
   // it can't when pressed, instead of opening the channel list. Nothing is tuned
   async tvlowmem(b, t) {

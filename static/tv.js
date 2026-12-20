@@ -1540,6 +1540,7 @@ const player = {
   wake() {
     const p = $('#player');
     p.classList.remove('idle');
+    tickClock();  // the time is right the moment it shows
     this.placeCaptions();
     clearTimeout(this.idleTimer);
     this.idleTimer = setTimeout(() => {
@@ -2887,7 +2888,7 @@ async function phoneDialog() {
   await choose('Use your phone as the remote', text, [{ label: 'Close', value: null }], html);
 }
 
-function tickClock() { $('#clock').textContent = fmt.time(Date.now()); }
+function tickClock() { $('#clock').textContent = $('#osdClock').textContent = fmt.time(Date.now()); }
 
 function init() {
   // In the app, PC view can't be used (no pointer): its place changes which PC the app uses (as the
