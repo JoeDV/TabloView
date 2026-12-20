@@ -122,12 +122,18 @@ def _channel(a: Dict[str, Any]) -> str:
     return a.get("channel_identifier") or a.get("channel_call_sign") or a.get("path") or ""
 
 
-def live_tv_check(upcoming: List[Dict[str, Any]], total: int, in_use: int, held: int,
+def live_tv_check(upcoming: List[Dict[str, Any]], total: int, busy: int,
                   recording: Optional[int] = None, horizon_minutes: int = 90) -> Dict[str, Any]:
     """Would tuning one more antenna channel now leave too few tuners for recordings that are about
     to start? Checked at each moment a recording starts: the recordings running then (one tuner per
-    channel), plus the tuners busy with anything else now (live TV, or held after a stream closed:
-    counted as still busy), plus the new channel.
+    channel), plus the tuners watching live TV now, plus the new channel. busy: tuners watching or
+    recording; idle ones (live TV closed, still listed by the Tablo) are free, as the Tablo gives
+    them to the next tune at once (issue #6).
+
+    With every tuner busy, the Tablo doesn't refuse a tune: it stops one of the live TV streams (on
+    any device) to make room, and in testing never a recording (issue #6). So 'cuts_off' says a
+    viewer would lose their stream; 'all_recording' that there's no stream to stop, and the tune may
+    fail.
 
     A recording that follows another on the same channel takes over its tuner: two recordings
     running and two more starting on the same two channels need two tuners, not four (a 4-tuner
@@ -141,18 +147,21 @@ def live_tv_check(upcoming: List[Dict[str, Any]], total: int, in_use: int, held:
         return len({_channel(a) for a, start, end in spans if start <= t < end})
 
     recording_now = max(channels_recording(now), recording or 0)
-    other = max(in_use - recording_now, 0)  # live TV and held tuners
+    other = max(busy - recording_now, 0)  # live TV
     worst = recording_now + other + 1
     for a in soon:
         worst = max(worst, channels_recording(_span(a)[0]) + other + 1)
+    full = total > 0 and total - busy <= 0
     return {
         "total": total,
-        "in_use": in_use,
-        "held": held,
-        "free_after_tuning": max(total - in_use - 1, 0),
+        "busy": busy,
+        "recording": min(recording_now, total),
+        "free_after_tuning": max(total - busy - 1, 0),
         "recordings_soon": [{"title": a["show_title"], "start": a["air_datetime"],
                              "channel": a.get("channel_call_sign")} for a in soon],
         "needed": max(worst - other - 1, 0),
         "warn": total > 0 and bool(soon) and worst > total,
-        "no_free_tuner": total > 0 and total - in_use <= 0,
+        "no_free_tuner": full,
+        "cuts_off": full and recording_now < total,
+        "all_recording": full and recording_now >= total,
     }

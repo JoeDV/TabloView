@@ -486,22 +486,28 @@ async def get_tuner_status():
             total = await model_tuner_count() or len(tuners)
             ota = tuners[:total]
             in_use = sum(1 for t in ota if t.get("in_use"))
-            # A closed live stream keeps its tuner busy for a while with no channel attached;
-            # the Tablo releases it on its own (we found no way to release it sooner)
+            # A closed live stream leaves its tuner marked in use for minutes with no channel or
+            # recording on it ("Releasing"). It's idle: the Tablo gives it to the next tune at once
+            # (freetolio's tests on a QUAD, issue #6), so it counts as available
             held = sum(1 for t in ota if t.get("in_use") and not t.get("channel") and not t.get("recording"))
             recording = sum(1 for t in ota if t.get("in_use") and t.get("recording"))
             streams_in_use = sum(1 for t in tuners[total:] if t.get("in_use"))
             ours = {s.channel_id for s in transcode_manager.sessions.values() if s.channel_id and not s.stopped}
             closed = {c for c, at in transcode_manager.recently_closed.items() if time.time() - at < RECENTLY_CLOSED_SECONDS}
             slots = tuner_slots(ota, await ota_map_cached() if in_use else {}, ours, closed)
+            # Closed in TabloView moments ago, the channel not yet cleared on the Tablo: idle too
+            closing = sum(1 for s in slots if s.get("closing"))
+            busy = max(in_use - held - closing, 0)  # watching or recording
             return {
                 "tuners": tuners,
                 "slots": slots,
                 "total": total,
                 "in_use": in_use,
+                "busy": busy,
                 "held": held,
                 "recording": recording,
-                "available": total - in_use,
+                "watching": max(busy - recording, 0),
+                "available": total - busy,
                 "streams_in_use": streams_in_use,
                 "streams_total": max(len(tuners) - total, 0),
             }
@@ -792,8 +798,9 @@ async def remove_reminder(req: ReminderRemove):
 async def tune_check():
     """Before tuning an antenna channel: would it leave too few tuners for recordings starting soon?"""
     status = await get_tuner_status()
-    return live_tv_check(get_upcoming_recordings(within_hours=2), status.get("total", 0),
-                         status.get("in_use", 0), status.get("held", 0), status.get("recording"))
+    total = status.get("total", 0)
+    return live_tv_check(get_upcoming_recordings(within_hours=2), total,
+                         status.get("busy", total - status.get("available", total)), status.get("recording"))
 
 
 @router.get("/epg")
@@ -1066,6 +1073,8 @@ async def tune_live_channel(req: TuneRequest, request: Request):
             if tablo_manager.unreachable_since is None:
                 tablo_manager.unreachable_since = time.time()
             raise HTTPException(status_code=503, detail=tablo_manager.UNREACHABLE_MESSAGE)
+        if req.kind != "fast" and _no_signal(e):
+            raise HTTPException(status_code=502, detail=NO_PICKUP_MESSAGE)
         busy = await all_tuners_busy_message() if req.kind != "fast" else None
         if busy:
             raise HTTPException(status_code=409, detail=busy)
@@ -1117,22 +1126,31 @@ def _refused(e: Exception) -> bool:
     return isinstance(e, requests.HTTPError) and resp is not None and resp.status_code == 503
 
 
+def _no_signal(e: Exception) -> bool:
+    """The Tablo said why it refused: the antenna couldn't lock onto the station (503 with
+    "no_signal_lock" in its details), whatever the tuners are doing (issue #6: this was reported as
+    all tuners busy)."""
+    if not _refused(e):
+        return False
+    try:
+        return "no_signal_lock" in (e.response.text or "")
+    except Exception:
+        return False
+
+
 async def all_tuners_busy_message() -> Optional[str]:
-    """After a refused tune: if every antenna tuner is busy, say why in plain words (None otherwise)."""
+    """After a refused tune: if every antenna tuner is busy watching or recording, say so in plain
+    words (None otherwise). Idle tuners (closed live TV the Tablo still lists) aren't busy."""
     status = await get_tuner_status()
     total = status.get("total") or 0
     if not total or status.get("available", 1) > 0:
         return None
-    held, recording = status.get("held") or 0, status.get("recording") or 0
+    recording = min(status.get("recording") or 0, total)
     reasons = []
     if recording:
         reasons.append(f"{recording} recording")
-    if held:
-        reasons.append(f"{held} still held by the Tablo from live TV you closed (it frees "
-                       f"{'that one' if held == 1 else 'those'} on its own, usually within 10–45 minutes)")
-    others = total - held - recording
-    if others > 0:
-        reasons.append(f"{others} watching live TV")
+    if total - recording > 0:
+        reasons.append(f"{total - recording} watching live TV")
     return f"All {total} antenna tuners are busy: {', '.join(reasons)}. Recordings still play."
 
 
@@ -1201,6 +1219,8 @@ async def measure_channel(req: MeasureRequest):
         print(f"[Antenna] Couldn't tune {req.channel_id}: {e}")
         if isinstance(e, (httpx.TransportError, requests.ConnectionError, requests.Timeout)):
             raise HTTPException(status_code=503, detail=tablo_manager.UNREACHABLE_MESSAGE)
+        if _no_signal(e):
+            raise HTTPException(status_code=502, detail=NO_PICKUP_MESSAGE)
         busy = await all_tuners_busy_message()
         if busy:
             raise HTTPException(status_code=409, detail=busy)

@@ -3700,7 +3700,8 @@ async function checkTuners() {
     if (!pill) return;
     pill.classList.remove('hidden');
     if (!$('#tunerPanel').classList.contains('hidden')) renderTunerPanel();
-    const total = t.total || 0, used = t.in_use || 0, held = t.held || 0, rec = t.recording || 0;
+    // In use: watching or recording. Idle tuners the Tablo still lists after live TV closed are free (issue #6)
+    const total = t.total || 0, used = t.busy ?? t.in_use ?? 0, rec = t.recording || 0;
     const streams = t.streams_in_use || 0, streamsTotal = t.streams_total || 0;
     pill.classList.toggle('busy', used > 0 || streams > 0);
     pill.classList.toggle('down', !total);
@@ -3729,12 +3730,13 @@ function renderTunerPanel() {
     const chName = [ch.number, ch.call_sign].filter(Boolean).join(' ');
     const on = s.on_now ? [s.on_now.show_title, s.on_now.episode_title && s.on_now.episode_title !== s.on_now.show_title ? s.on_now.episode_title : ''].filter(Boolean).join(' · ') : '';
     if (s.state === 'recording') return `<span class="tuner-state rec"><span class="rec-pulse"></span>Recording</span><span class="tuner-what"><b>${esc(on || chName || 'a show')}</b>${on && chName ? `<span class="dim">${esc(chName)}</span>` : ''}</span>`;
-    if (s.state === 'watching') return `<span class="tuner-state live">Watching</span><span class="tuner-what"><b>${esc(chName || 'Live TV')}</b><span class="dim">${esc(s.closing ? 'Closed in TabloView; your Tablo lets go of it shortly' : [on, s.tabloview ? 'in TabloView' : 'in another app'].filter(Boolean).join(' · '))}</span></span>`;
-    if (s.state === 'releasing') return `<span class="tuner-state held">Releasing</span><span class="tuner-what"><span class="dim">From live TV closed recently. Your Tablo frees it on its own, usually within 10–30 minutes.</span></span>`;
+    if (s.state === 'watching' && s.closing) return `<span class="tuner-state free">Idle</span><span class="tuner-what"><b>${esc(chName || 'Live TV')}</b><span class="dim">Closed in TabloView moments ago. Free for the next channel.</span></span>`;
+    if (s.state === 'watching') return `<span class="tuner-state live">Watching</span><span class="tuner-what"><b>${esc(chName || 'Live TV')}</b><span class="dim">${esc([on, s.tabloview ? 'in TabloView' : 'in another app'].filter(Boolean).join(' · '))}</span></span>`;
+    if (s.state === 'releasing') return `<span class="tuner-state free">Idle</span><span class="tuner-what"><span class="dim">From live TV closed recently. Free for the next channel.</span></span>`;
     return '<span class="tuner-state free">Free</span><span class="tuner-what"></span>';
   };
   box.innerHTML = `
-    <div class="tuner-head">Antenna tuners <span class="dim">${t.in_use} of ${t.total} in use</span></div>
+    <div class="tuner-head">Antenna tuners <span class="dim">${t.busy ?? t.in_use} of ${t.total} in use</span></div>
     ${(t.slots || []).map(s => `<div class="tuner-row"><span class="tuner-num">${s.tuner}</span>${what(s)}</div>`).join('')}
     ${t.streams_total ? `<div class="tuner-foot dim">Streaming channels: ${t.streams_in_use} of ${t.streams_total} in use (these don’t use the antenna tuners)</div>` : ''}`;
 }
@@ -3897,8 +3899,9 @@ const antenna = {
     }
   },
 
-  // The Tablo keeps a tuner busy for 10-45 minutes after a channel is closed, so checking channel after
-  // channel uses them up (3 held after a few checks on a 4-tuner Tablo). Wait for one to free up.
+  // With every tuner watching or recording, the next channel would stop someone's live TV (issue #6):
+  // wait for one to free up instead. (A channel just checked leaves its tuner idle, and that counts as
+  // free: the Tablo gives it to the next tune.)
   async waitForTuner() {
     for (;;) {
       if (!this.scan || this.scan.cancelled) return false;
@@ -3909,7 +3912,6 @@ const antenna = {
         return true;
       }
       if (!this.scan.waiting) this.scan.waiting = { since: Date.now() };
-      this.scan.waiting.held = t.held || 0;
       this.scan.waiting.total = t.total;
       this.renderScan();
       for (let s = 0; s < 15 && this.scan && !this.scan.cancelled; s++) await new Promise(r => setTimeout(r, 1000));
@@ -3921,16 +3923,6 @@ const antenna = {
     const list = this.channels();
     if (!list.length) return;
     if (!(await tunerOk('ota', 'each antenna channel in turn'))) return;
-    let tuners = null;
-    try { tuners = await api('/api/live/tuners'); } catch { /* not important */ }
-    if (tuners && tuners.total && tuners.total <= 2 && list.length > tuners.available) {
-      const go = await confirmDialog({
-        title: 'This may take a while',
-        text: `Your Tablo has ${tuners.total} tuners, and it keeps each one busy for 10–45 minutes after a channel is checked. So after every ${tuners.total === 1 ? 'channel' : 'couple of channels'} the check waits for a tuner to free up. You can leave it running, or check one channel at a time with Start instead.`,
-        confirm: 'Check all channels',
-      });
-      if (!go) return;
-    }
     this.scan = { list, index: 0, results: {}, cancelled: false, waiting: null };
     for (let i = 0; i < list.length && !this.scan.cancelled; i++) {
       this.scan.index = i;
@@ -4053,7 +4045,7 @@ const antenna = {
         <h3>${sc ? (sc.waiting ? `Waiting for a free tuner to check ${esc(this.label(sc.list[sc.index]))} (${sc.index + 1} of ${sc.list.length})…`
                                : `Checking ${esc(this.label(sc.list[sc.index]))} (${sc.index + 1} of ${sc.list.length})…`) : 'This position'}</h3>
         <div class="panel-sub">${sc ? (sc.waiting
-            ? `All ${sc.waiting.total} tuners are busy${sc.waiting.held ? ` (${sc.waiting.held} still held by the Tablo from channels just checked)` : ''}. The Tablo frees them on its own, usually within 10–45 minutes; the check carries on by itself. Waiting ${Math.round((Date.now() - sc.waiting.since) / 60000)} min so far.`
+            ? `All ${sc.waiting.total} tuners are watching or recording, and checking the next channel would stop someone's live TV. The check carries on by itself once one is free. Waiting ${Math.round((Date.now() - sc.waiting.since) / 60000)} min so far.`
             : `About ${ANT_SCAN_SECONDS} seconds per channel. Leave the antenna still.`) : 'Average picture quality per channel while it was checked.'}</div>
         <table class="ant-table">${rows}</table>
         ${!sc ? `<div class="ant-save"><input class="input" id="antSpotName" placeholder="Name this position, e.g. Attic, facing north">
@@ -6577,16 +6569,19 @@ async function tunerOk(kind, name) {
     let c = null;
     try { c = await api('/api/live/tune_check'); } catch { /* don't block watching on a failed check */ }
     if (c && (c.warn || c.no_free_tuner)) {
-      const heldNote = c.held ? ` (${c.held} still held from live TV closed recently; the Tablo frees those on its own)` : '';
-      let text;
+      // Every tuner watching or recording: the Tablo doesn't refuse, it stops someone's live TV to
+      // make room (never a recording, in testing). Only with all of them recording may it fail
+      // (issue #6; tuners idle after live TV closed count as free)
       if (c.no_free_tuner) {
-        text = `All ${c.total} antenna tuners are busy${heldNote}. Tuning may fail until one frees up.`;
-      } else {
-        const first = c.recordings_soon[0];
-        const others = c.recordings_soon.length - 1;
-        text = `${first.title}${others > 0 ? ` and ${plural(others, 'other recording')}` : ''} will start recording at ${fmt.time(first.start)}. ` +
-          `Watching ${name} now would leave ${plural(c.free_after_tuning, 'free tuner')}${heldNote}, so ${others > 0 ? 'some recordings' : 'the recording'} could fail.`;
+        const text = c.all_recording
+          ? `All ${c.total} antenna tuners are recording, so tuning ${name} may not work until one finishes.`
+          : `All ${c.total} antenna tuners are in use${c.recording ? ` (${plural(c.recording, 'recording')})` : ''}. To tune ${name}, your Tablo will stop someone's live TV, in TabloView or another app. Recordings carry on.`;
+        return confirmDialog({ title: c.all_recording ? 'All tuners are recording' : 'All tuners are in use', text, confirm: 'Watch anyway', danger: true });
       }
+      const first = c.recordings_soon[0];
+      const others = c.recordings_soon.length - 1;
+      const text = `${first.title}${others > 0 ? ` and ${plural(others, 'other recording')}` : ''} will start recording at ${fmt.time(first.start)}. ` +
+        `Watching ${name} now would leave ${plural(c.free_after_tuning, 'free tuner')}, so ${others > 0 ? 'some recordings' : 'the recording'} could fail.`;
       return confirmDialog({ title: 'Not enough tuners', text, confirm: 'Watch anyway', danger: true });
     }
   }

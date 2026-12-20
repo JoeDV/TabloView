@@ -254,11 +254,11 @@ export const SUITES = {
     t.check('Program details dialog opens', await b.ev(`!!document.querySelector('.overlay .dialog-title')`));
     await b.ev(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))`); await sleep(300);
     t.check('Esc closes the dialog', await b.ev(`!document.querySelector('.overlay')`));
-    // Simulated: 2 tuners held, a recording due soon
-    await b.ev(`window.__fake['/api/live/tuners'] = { total: 4, in_use: 3, held: 2, recording: 1, streams_in_use: 0, streams_total: 4, tuners: [] };
-      window.__fake['/api/live/tune_check'] = { total: 4, in_use: 3, held: 2, free_after_tuning: 0, needed: 1, warn: true, no_free_tuner: false, recordings_soon: [{ title: 'Test Show', start: new Date(Date.now() + 1800000).toISOString() }] }; checkTuners()`);
+    // Simulated: 3 tuners in use (1 recording) and 1 idle after live TV closed, a recording due soon
+    await b.ev(`window.__fake['/api/live/tuners'] = { total: 4, in_use: 4, held: 1, busy: 3, recording: 1, available: 1, streams_in_use: 0, streams_total: 4, tuners: [] };
+      window.__fake['/api/live/tune_check'] = { total: 4, busy: 3, recording: 1, free_after_tuning: 0, needed: 1, warn: true, no_free_tuner: false, recordings_soon: [{ title: 'Test Show', start: new Date(Date.now() + 1800000).toISOString() }] }; checkTuners()`);
     await sleep(800);
-    t.check('Tuner badge shows tuners in use and recording', (await b.ev(`document.getElementById('tunerText').textContent`)) === 'Tuners 3/4 · 1 recording');
+    t.check('Tuner badge counts watching and recording, not idle tuners (issue #6)', (await b.ev(`document.getElementById('tunerText').textContent`)) === 'Tuners 3/4 · 1 recording');
     if (await b.ev(`!!document.querySelector('.epg-ch[data-kind="ota"]')`)) {
       await b.ev(`document.querySelector('.epg-ch[data-kind="ota"]').click()`); await sleep(800);
       t.check('Antenna channel warns before taking the last tuner', /Test Show will start recording/.test(await b.ev(`(document.querySelector('.overlay .dialog-text') || {}).textContent || ''`)));
@@ -387,7 +387,7 @@ export const SUITES = {
     await b.open('#/live');
     if (!await b.waitFor(`document.querySelector('.epg-cell')`, 40000)) return t.check('Live TV grid loads', false);
     // Pretend a channel is playing (nothing is tuned), with a tuner warning so a channel change stops at the dialog
-    await b.ev(`window.__fake['/api/live/tune_check'] = { total: 4, in_use: 4, held: 0, free_after_tuning: 0, needed: 0, warn: false, no_free_tuner: true, recordings_soon: [] };
+    await b.ev(`window.__fake['/api/live/tune_check'] = { total: 4, busy: 4, recording: 1, free_after_tuning: 0, needed: 0, warn: false, no_free_tuner: true, cuts_off: true, all_recording: false, recordings_soon: [] };
       (() => { const c = state.epg.channels.filter(epgFilter)[0]; state.stream.channelId = c.channel_id; player.open('Live · test'); player.showTimeline(true); })()`);
     t.check('Live player shows the Channels button', await b.ev(`!document.getElementById('pbChannels').classList.contains('hidden')`));
     await b.ev(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'c' }))`); await sleep(600);
@@ -402,7 +402,8 @@ export const SUITES = {
     const dialog = await b.ev(`(document.querySelector('.overlay .dialog-title') || {}).textContent || ''`);
     const kind = await b.ev(`state.epg.channels.find(c => c.channel_id === ${JSON.stringify(target)}).kind`);
     if (kind === 'ota') {
-      t.check('Two presses then a pause tunes once, two channels on (tuner check first)', dialog === 'Not enough tuners');
+      t.check('Two presses then a pause tunes once, two channels on (tuner check first)', dialog === 'All tuners are in use');
+      t.check('Every tuner in use: says someone\'s live TV will stop, not that tuning may fail (issue #6)', /stop someone's live TV/.test(await b.ev(`(document.querySelector('.overlay .dialog-text') || {}).textContent || ''`)));
       await b.ev(`document.querySelector('[data-action="modal-cancel"]').click()`); await sleep(300);
     } else t.skip('Tuner check on channel change', 'the channel two down isn’t an antenna channel');
     t.check('Nothing was tuned', !await b.ev(`window.__writes.some(w => w[1].startsWith('/api/live/tune'))`) || kind !== 'ota');
@@ -1094,7 +1095,7 @@ export const SUITES = {
         const u = String(url);
         if (u === '/api/live/measure') { window.__measured = (window.__measured || 0) + 1; return Promise.resolve(reply({ session_id: 'ant' + window.__measured })); }
         if (u.startsWith('/api/live/reception/')) return Promise.resolve(reply({ available: true, score: 87, state: 'breaking', history: [[-3, 80], [-2, 90], [-1, 91]], worst: { score: 80 }, dropouts: 2 }));
-        if (u === '/api/live/tune_check') return Promise.resolve(reply({}));
+        if (u === '/api/live/tune_check') return Promise.resolve(reply(window.__tuneCheck || {}));
         if (u === '/api/live/tuners') return Promise.resolve(reply({ total: 4, available: 4 }));
         if (u === '/api/live/stop') { (window.__stopped = window.__stopped || []).push(o.body || ''); return Promise.resolve(reply({ success: true })); }
         return f(url, o);
@@ -1109,6 +1110,13 @@ export const SUITES = {
         return ok;
       })());
     t.check('TV antenna: a row for each antenna channel', await b.ev(`document.querySelectorAll('[data-act="ant-measure"]').length === antenna.channels().length`));
+    // Every tuner in use: it asks first, saying someone's live TV would stop (issue #6); Cancel measures nothing
+    await b.ev(`window.__tuneCheck = { total: 4, busy: 4, recording: 1, no_free_tuner: true, cuts_off: true, all_recording: false, recordings_soon: [] }; document.querySelector('[data-act="ant-measure"]').click(); true`);
+    await b.waitFor(`!$('#dialog').classList.contains('hidden')`, 5000);
+    t.check('TV antenna: every tuner in use asks first (someone\'s live TV would stop)', await b.ev(`/All tuners are in use/.test($('#dialog').textContent) && /stop someone's live TV/.test($('#dialog').textContent)`));
+    await b.ev(`[...document.querySelectorAll('#dialog [data-choice]')].find(x => x.textContent === 'Cancel').click(); window.__tuneCheck = null; true`);
+    await sleep(300);
+    t.check('TV antenna: Cancel measures nothing', await b.ev(`!window.__measured && !antenna.sessionId`));
     // Measuring one
     await b.ev(`const r = document.querySelector('[data-act="ant-measure"]'); focusEl(r); r.click(); true`);
     await b.waitFor(`$('#antBig .ant-score') && $('#antBig .ant-score').textContent === '87%'`, 8000);
@@ -1176,7 +1184,7 @@ export const SUITES = {
     await b.ev(`player.tune(${JSON.stringify(chans[0])})`);
     t.check('TV: a channel plays', await b.waitFor(`!player.video().paused && player.video().currentTime > 2`, 60000));
     await key('Enter'); await sleep(300);
-    t.check('TV: OK offers ☰ Guide first', await b.ev(`player.controlList[0][0] === 'guide'`));
+    t.check('TV: OK offers Guide first', await b.ev(`player.controlList[0][0] === 'guide'`));
     await key('Enter');
     t.check('TV: Guide opens with the channel still playing in its box', await b.waitFor(`player.mini && document.activeElement && document.activeElement.closest('#epg') && $('#player').classList.contains('mini')`, 15000)
       && await b.ev(`!player.video().paused && $('#player').getBoundingClientRect().width < innerWidth / 2`));

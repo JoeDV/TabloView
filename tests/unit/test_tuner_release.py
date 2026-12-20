@@ -58,16 +58,43 @@ class AllTunersBusyTests(unittest.IsolatedAsyncioTestCase):
         with mock.patch.object(live, "get_tuner_status", new=mock.AsyncMock(return_value=status)):
             return await live.all_tuners_busy_message()
 
-    async def test_explains_held_and_recording_tuners(self):
-        msg = await self._message({"total": 2, "available": 0, "held": 1, "recording": 1})
+    async def test_explains_recording_and_watching_tuners(self):
+        msg = await self._message({"total": 2, "available": 0, "held": 0, "recording": 1})
         self.assertIn("All 2 antenna tuners are busy", msg)
         self.assertIn("1 recording", msg)
-        self.assertIn("still held by the Tablo", msg)
-        self.assertNotIn("watching live TV", msg)
+        self.assertIn("1 watching live TV", msg)
+
+    async def test_idle_tuners_are_not_busy(self):
+        # Issue #6: tuners the Tablo lists from closed live TV are given to the next tune
+        self.assertIsNone(await self._message({"total": 2, "available": 2, "held": 2, "recording": 0}))
 
     async def test_no_message_when_a_tuner_is_free_or_unknown(self):
         self.assertIsNone(await self._message({"total": 2, "available": 1, "held": 0, "recording": 1}))
         self.assertIsNone(await self._message({"total": 0, "available": 0}))
+
+
+class TunerStatusTests(unittest.IsolatedAsyncioTestCase):
+    """Issue #6: a tuner in use with no channel or recording ('Releasing', live TV closed) is idle,
+    and the Tablo gives it to the next tune, so it counts as available."""
+
+    async def status(self, tuners, total=4):
+        resp = mock.Mock(status_code=200)
+        resp.json.return_value = tuners
+        with mock.patch.object(type(tablo_manager), "is_authenticated", new=mock.PropertyMock(return_value=True)), \
+             mock.patch.object(live, "read_tuners", new=mock.AsyncMock(return_value=resp)), \
+             mock.patch.object(live, "model_tuner_count", new=mock.AsyncMock(return_value=total)), \
+             mock.patch.object(live, "ota_map_cached", new=mock.AsyncMock(return_value={})):
+            return await live.get_tuner_status()
+
+    async def test_releasing_tuners_are_available(self):
+        idle = {"in_use": True, "channel": None, "recording": None}
+        s = await self.status([idle, idle, idle, {"in_use": True, "channel": "/guide/channels/1", "recording": None}])
+        self.assertEqual((s["busy"], s["available"], s["held"], s["watching"]), (1, 3, 3, 1))
+
+    async def test_watching_and_recording_are_busy(self):
+        s = await self.status([{"in_use": True, "channel": "/guide/channels/1", "recording": "/recordings/9"},
+                               {"in_use": True, "channel": "/guide/channels/2", "recording": None}], total=2)
+        self.assertEqual((s["busy"], s["available"], s["recording"], s["watching"]), (2, 0, 1, 1))
 
 
 class TuneRouteTests(unittest.TestCase):
@@ -93,6 +120,14 @@ class TuneRouteTests(unittest.TestCase):
         r = self._tune("All 2 antenna tuners are busy: 2 watching live TV. Recordings still play.")
         self.assertEqual(r.status_code, 409)
         self.assertIn("antenna tuners are busy", r.json()["detail"])
+
+    def test_no_signal_lock_says_so_even_with_every_tuner_busy(self):
+        # Issue #6: a 503 with "no_signal_lock" was reported as all tuners busy
+        resp = mock.Mock(status_code=503, text='{"error": {"code": "playback_failed", "details": "no_signal_lock"}}')
+        r = self._tune("All 2 antenna tuners are busy: 2 watching live TV. Recordings still play.",
+                       refused=requests.HTTPError("503 Server Error", response=resp))
+        self.assertEqual(r.status_code, 502)
+        self.assertIn("can't pick up this channel", r.json()["detail"])
 
     def test_other_failures_stay_errors(self):
         self.assertEqual(self._tune(None).status_code, 500)

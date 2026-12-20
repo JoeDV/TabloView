@@ -28,7 +28,9 @@ const aliveBody = ids => JSON.stringify({ session_ids: ids, viewers: ids.map(id 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 async function api(url, options = {}) {
-  const res = await fetch(url, { headers: API_HEADERS, ...options });
+  // credentials: before Chrome 72, fetch() left cookies out unless asked, so the PIN sign-in's cookie
+  // was thrown away and an older TV asked for the PIN on every load (issue #9). (The default since)
+  const res = await fetch(url, { credentials: 'same-origin', headers: API_HEADERS, ...options });
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));
     if (res.status === 401 && (data.code === 'pin_required' || data.code === 'pin_not_set')) showPin(data.code);
@@ -252,7 +254,7 @@ function recTags(e) {
     if (e.duration && (e.actual_duration || 0) >= e.duration - 60) tags.push(['caution', 'Signal problems']);
     else tags.push(mins > 0 ? ['caution', `Partial · ${mins}m`] : ['warn', 'Failed']);
   } else if (e.ended_early) tags.push(['caution', `Short · ${mins}m`]);
-  if (e.commercials === 'done' && e.commercial_breaks) tags.push(['ads', `⏭ ${e.commercial_breaks === 1 ? '1 break' : `${e.commercial_breaks} breaks`}`]);
+  if (e.commercials === 'done' && e.commercial_breaks) tags.push(['ads', `▶▶ ${e.commercial_breaks === 1 ? '1 break' : `${e.commercial_breaks} breaks`}`]);
   else if (e.commercials === 'done') tags.push(['', 'No breaks found']);
   else if (e.commercials === 'analyzing') tags.push(['', 'Finding commercials']);
   else if (e.commercials === 'queued') tags.push(['', 'Commercials: waiting']);
@@ -514,7 +516,13 @@ const profiles = { list: [], current: null, shows: { owners: {}, mine: [] } };
 const multiProfile = () => profiles.list.length > 1;
 // My shows (as on the PC): who set each show to record, by its library id; a show nobody set to
 // record with profiles is everyone's
-const showKey = t => String(t || '').toLowerCase().replace(/[^\p{L}\p{N}_\s-]/gu, '').trim().replace(/[-\s]+/g, '-');
+// (The same key as the PC page's. Its \p{L} pattern is built at run time: written as a /.../u
+// literal it's a syntax error before Chrome 64, and the whole page failed to load on a 2019 LG TV,
+// issue #9. There, letters with accents, Greek and Cyrillic stand in for "any letter")
+const NOT_KEY = (() => {
+  try { return new RegExp('[^\\p{L}\\p{N}_\\s-]', 'gu'); } catch { return /[^0-9a-z_\s\u00aa\u00b5\u00ba\u00c0-\u00d6\u00d8-\u00f6\u00f8-\u024f\u0370-\u03ff\u0400-\u04ff-]/g; }
+})();
+const showKey = t => String(t || '').toLowerCase().replace(NOT_KEY, '').trim().replace(/[-\s]+/g, '-');
 const isMyShow = title => {
   if (!multiProfile()) return true;
   const k = showKey(title);
@@ -891,7 +899,7 @@ async function showLive() {
     setScreen(`<div class="mini-top"><div class="mini-info" id="miniInfo"></div></div>
       <div class="subtabs">${tabs('live-tab', 'ota', 'Antenna', state.liveTab === 'ota')}${tabs('live-tab', 'fast', 'Streaming', state.liveTab === 'fast')}${((state.live && state.live.channels) || []).some(c => c.kind === 'extra') || (state.live && state.live.extra_left_out) ? tabs('live-tab', 'extra', 'More', state.liveTab === 'extra') : ''}
         <span class="gap"></span><span class="dim mini-hint">OK on what's on now watches it · Back for full screen</span>
-        ${groups || !liveChannels().length ? '' : `<button class="btn f" data-act="g-day" data-key="g-day">${esc(guideDayLabel())} ▾</button>`}</div>
+        ${groups || !liveChannels().length ? '' : `<button class="btn f" data-act="g-day" data-key="g-day">${esc(guideDayLabel())} ▼</button>`}</div>
       ${groups ? groupList(groups) : !liveChannels().length ? '<div class="empty">No channels here.</div>' : guideGrid()}`, '#/live');
     if (groups) state.tvGroupsShown = true;
     guideBox.info();
@@ -901,7 +909,7 @@ async function showLive() {
   const tab = (act, key, value, label, on) => `<button class="btn f ${on ? 'primary' : ''}" data-act="${act}" data-${key}="${value}" data-key="${act}-${value}">${label}</button>`;
   setScreen(`<div class="subtabs">
       ${tab('live-tab', 'tab', 'ota', 'Antenna', state.liveTab === 'ota')}${tab('live-tab', 'tab', 'fast', 'Streaming', state.liveTab === 'fast')}${((state.live && state.live.channels) || []).some(c => c.kind === 'extra') || (state.live && state.live.extra_left_out) ? tab('live-tab', 'tab', 'extra', 'More', state.liveTab === 'extra') : ''}<span class="gap"></span>
-      ${view === 'guide' && !groups && liveChannels().length ? `<button class="btn f" data-act="g-day" data-key="g-day">${esc(guideDayLabel())} ▾</button>` : ''}
+      ${view === 'guide' && !groups && liveChannels().length ? `<button class="btn f" data-act="g-day" data-key="g-day">${esc(guideDayLabel())} ▼</button>` : ''}
       ${tab('live-view', 'view', 'list', 'On now', view === 'list')}${tab('live-view', 'view', 'guide', 'Guide', view === 'guide')}
     </div>
     ${noInternet() ? `<div class="offline-note">No internet connection. This is the channel list from before it went, and streaming channels can't play until it's back. Antenna channels still play.</div>` : ''}
@@ -991,7 +999,7 @@ function guideMove(cur, dir) {
 // The Guide over live TV (Killah_G, 2026-12-01: "view the guide while tuned to a channel"): the
 // channel keeps playing in a box at the top left, the highlighted listing's details beside it, the
 // Guide below. It's the same stream made smaller, so no other tuner. Opened with the Guide key, G, or
-// the player's ☰ Guide button. OK on what's on now changes the box's channel; OK on the one playing,
+// the player's Guide button. OK on what's on now changes the box's channel; OK on the one playing,
 // or Back, goes full screen. A later listing offers Record, as in the Guide.
 const guideBox = {
   async open() {
@@ -1313,6 +1321,29 @@ function route() {
   return showHome();
 }
 
+// Before taking an antenna tuner (watching, a second channel, measuring): with every tuner watching or
+// recording, the Tablo stops someone's live TV to make room rather than refusing (never a recording,
+// in testing); only with all of them recording may it fail. Tuners idle after live TV closed are free
+// (issue #6). Also warns when a recording about to start would be left short. what: 'watching now'
+async function tunerQuestion(what, verb = 'Watch') {
+  let check = null;
+  try { check = await api('/api/live/tune_check'); } catch { return true; }
+  if (check && check.no_free_tuner) {
+    if (check.all_recording) {
+      return !!await choose('All tuners are recording', `All ${check.total} antenna tuners are recording, so ${what} may not work until one finishes.`,
+        [{ label: `${verb} anyway`, value: 1 }, { label: 'Cancel', value: 0 }]);
+    }
+    return !!await choose('All tuners are in use', `All ${check.total} antenna tuners are in use${check.recording ? ` (${check.recording} recording)` : ''}. For ${what}, your Tablo will stop someone's live TV, in TabloView or another app. Recordings carry on.`,
+      [{ label: `${verb} anyway`, value: 1 }, { label: 'Cancel', value: 0 }]);
+  }
+  if (check && check.warn && check.recordings_soon && check.recordings_soon.length) {
+    const first = check.recordings_soon[0];
+    return !!await choose('Not enough tuners', `${first.title} will start recording at ${fmt.time(first.start)}, and ${what} could make it fail.`,
+      [{ label: `${verb} anyway`, value: 1 }, { label: 'Cancel', value: 0 }]);
+  }
+  return true;
+}
+
 // ---------------------------------------------------------------------------
 // Antenna helper (Michael2: more use at the TV than at the PC). As on the PC (static/app.js,
 // antenna): one antenna channel measured at a time without video, a big readout, a tone that rises
@@ -1368,20 +1399,7 @@ const antenna = {
     if (this.sessionId || this.starting) this.stop({ keepalive: true });
   },
 
-  async tunerOk() {
-    let check = null;
-    try { check = await api('/api/live/tune_check'); } catch { return true; }
-    if (check && check.no_free_tuner) {
-      return !!await choose('All tuners are busy', `Measuring needs a tuner of its own, and none is free right now${check.held ? ` (${check.held} still held by the Tablo from channels closed recently; it frees them on its own)` : ''}.`,
-        [{ label: 'Try anyway', value: 1 }, { label: 'Cancel', value: 0 }]);
-    }
-    if (check && check.warn && check.recordings_soon && check.recordings_soon.length) {
-      const first = check.recordings_soon[0];
-      return !!await choose('Not enough tuners', `${first.title} will start recording at ${fmt.time(first.start)}, and measuring now could make it fail.`,
-        [{ label: 'Measure anyway', value: 1 }, { label: 'Cancel', value: 0 }]);
-    }
-    return true;
-  },
+  tunerOk() { return tunerQuestion('measuring now', 'Measure'); },
 
   async start(c, { quiet = false } = {}) {
     await this.stop();
@@ -1421,7 +1439,7 @@ const antenna = {
     if (!this.scan) { this.channel = null; this.problem = ''; this.noPickup = false; }
     this.render();
     if (!id) return Promise.resolve();
-    return fetch('/api/live/stop', { method: 'POST', headers: API_HEADERS, body: JSON.stringify({ session_id: id }), keepalive }).catch(() => {});
+    return fetch('/api/live/stop', { method: 'POST', credentials: 'same-origin', headers: API_HEADERS, body: JSON.stringify({ session_id: id }), keepalive }).catch(() => {});
   },
 
   async poll() {
@@ -1465,7 +1483,8 @@ const antenna = {
     }
   },
 
-  // The Tablo keeps a tuner for 10-45 minutes after a channel closes: wait for one between channels
+  // With every tuner watching or recording, the next channel would stop someone's live TV (issue #6):
+  // wait for one to free up instead. (A channel just checked leaves its tuner idle, which counts as free)
   async waitForTuner() {
     for (;;) {
       if (!this.scan || this.scan.cancelled) return false;
@@ -1473,7 +1492,7 @@ const antenna = {
       try { t = await api('/api/live/tuners'); } catch { /* try anyway */ }
       if (!t || !t.total || t.available > 0) { if (this.scan) this.scan.waiting = null; return true; }
       if (!this.scan.waiting) this.scan.waiting = { since: Date.now() };
-      Object.assign(this.scan.waiting, { held: t.held || 0, total: t.total });
+      this.scan.waiting.total = t.total;
       this.renderScan();
       for (let s = 0; s < 15 && this.scan && !this.scan.cancelled; s++) await new Promise(r => setTimeout(r, 1000));
     }
@@ -1483,13 +1502,6 @@ const antenna = {
     if (this.scan) { this.scan.cancelled = true; return; }
     const list = this.channels();
     if (!list.length || !(await this.tunerOk())) return;
-    let tuners = null;
-    try { tuners = await api('/api/live/tuners'); } catch { /* not important */ }
-    if (tuners && tuners.total && tuners.total <= 2 && list.length > tuners.available) {
-      const go = await choose('This may take a while', `Your Tablo has ${tuners.total} tuners, and it keeps each one busy for 10–45 minutes after a channel is checked, so the check waits for a tuner now and then. You can leave it running, or measure one channel at a time instead.`,
-        [{ label: 'Check all channels', value: 1 }, { label: 'Cancel', value: 0 }]);
-      if (!go) return;
-    }
     this.lastScan = null;
     this.scan = { list, index: 0, results: {}, cancelled: false, waiting: null };
     this.render();
@@ -1596,7 +1608,7 @@ const antenna = {
       const c = sc.list[sc.index];
       box.innerHTML = `<div class="ant-panel"><b>${sc.waiting ? 'Waiting for a free tuner to check' : 'Checking'} ${esc(chLabel(c))} (${sc.index + 1} of ${sc.list.length})…</b>
         <div class="dim">${sc.waiting
-          ? `All ${sc.waiting.total} tuners are busy${sc.waiting.held ? ` (${sc.waiting.held} still held by the Tablo from channels just checked)` : ''}. The Tablo frees them on its own, usually within 10–45 minutes; the check carries on by itself. Waiting ${Math.round((Date.now() - sc.waiting.since) / 60000)} min so far.`
+          ? `All ${sc.waiting.total} tuners are watching or recording, and checking the next channel would stop someone's live TV. The check carries on by itself once one is free. Waiting ${Math.round((Date.now() - sc.waiting.since) / 60000)} min so far.`
           : `About ${this.scanSeconds} seconds a channel. Leave the antenna still.`}</div></div>`;
     } else if (!box.querySelector('[data-act="ant-save"]')) {
       box.innerHTML = `<div class="ant-panel"><b>Checked: this position</b>
@@ -1746,14 +1758,14 @@ const player = {
     const paused = (dual.on && dual.active === 'second' ? dual.video() : this.video()).paused;
     // Two channels: the layout, and closing the one you aren't hearing (also Back)
     const other = dual.on && (dual.active === 'second' ? this.s.channel : dual.s.channel);
-    const second = live && !dual.on ? [['second', '⊞ Add a channel']] : [];  // (on a TV that can't, it says so when pressed)
+    const second = live && !dual.on ? [['second', '+ Add a channel']] : [];  // (on a TV that can't, it says so when pressed)
     const lastCh = live && !dual.on && state.lastChannel && state.lastChannel.channel_id !== this.s.id
       ? [['lastch', `↩ ${chLabel(state.lastChannel)}`]] : [];
     const replayCc = !dual.on && !state.captions && this.s.captionsInVideo !== false ? [['replaycc', '◀◀ 10 s + CC']] : [];
     this.controlList = dual.on
       ? [['pause', paused ? '▶ Play' : '❚❚ Pause'], ['layout', `Layout: ${DUAL_LAYOUT_NAMES[dual.layout]}`], cc, ['close2', `✕ Close ${other ? other.name : 'the other'}`], ['close', '✕ Close both']]
       : live
-      ? [['guide', '☰ Guide'], ['pause', paused ? '▶ Play' : '❚❚ Pause'], ['live', 'Back to live'], ...lastCh, ...replayCc, ...record, cc, ...shape, ...second, ['close', '✕ Close']]
+      ? [['guide', 'Guide'], ['pause', paused ? '▶ Play' : '❚❚ Pause'], ['live', 'Back to live'], ...lastCh, ...replayCc, ...record, cc, ...shape, ...second, ['close', '✕ Close']]
       : [...skipBreak, ['pause', this.video().paused ? '▶ Play' : '❚❚ Pause'], ['back', '◀◀ 10 s'], ...replayCc, ['fwd', '30 s ▶▶'], cc, ...shape, ['close', '✕ Close']];
     this.controlIndex = Math.min(index, this.controlList.length - 1);
     this.controls = true;
@@ -2190,17 +2202,8 @@ const player = {
   async tune(channelId) {
     const c = allChannels().find(x => x.channel_id === channelId);
     if (!c) return;
-    if (c.kind === 'ota' && !this.open) {  // (only antenna channels use the Tablo's tuners)
-      let check = null;
-      try { check = await api('/api/live/tune_check'); } catch { /* don't block watching on a failed check */ }
-      if (check && check.no_free_tuner) {
-        if (!await choose('All tuners are busy', 'Tuning may fail until one frees up.', [{ label: 'Try anyway', value: 1 }, { label: 'Cancel', value: 0 }])) return;
-      } else if (check && check.warn && check.recordings_soon && check.recordings_soon.length) {
-        const first = check.recordings_soon[0];
-        if (!await choose('Not enough tuners', `${first.title} will start recording at ${fmt.time(first.start)}, and watching now could make it fail.`,
-          [{ label: 'Watch anyway', value: 1 }, { label: 'Cancel', value: 0 }])) return;
-      }
-    }
+    // (only antenna channels use the Tablo's tuners)
+    if (c.kind === 'ota' && !this.open && !await tunerQuestion(`watching ${chLabel(c)}`)) return;
     if (this.s.kind === 'live' && this.s.channel && this.s.channel.channel_id !== channelId) {
       state.lastChannel = this.s.channel;
     }
@@ -2420,11 +2423,11 @@ const player = {
     if (s.duration && pos >= s.duration - Math.max(120, s.duration * 0.05)) {
       s.markedWatched = true;
       if (ep) Object.assign(ep, { status: 'Watched', position: 0 });
-      fetch(`/api/episodes/${encodeURIComponent(s.id)}/watched`, { method: 'POST', headers: API_HEADERS, body: JSON.stringify({ watched: true }), keepalive }).catch(() => {});
+      fetch(`/api/episodes/${encodeURIComponent(s.id)}/watched`, { method: 'POST', credentials: 'same-origin', headers: API_HEADERS, body: JSON.stringify({ watched: true }), keepalive }).catch(() => {});
     } else if (pos > 30 && Math.abs(pos - (s.lastSaved || 0)) >= 10) {
       s.lastSaved = pos;
       if (ep) ep.position = pos;
-      fetch(`/api/episodes/${encodeURIComponent(s.id)}/progress`, { method: 'POST', headers: API_HEADERS, body: JSON.stringify({ position: pos }), keepalive }).catch(() => {});
+      fetch(`/api/episodes/${encodeURIComponent(s.id)}/progress`, { method: 'POST', credentials: 'same-origin', headers: API_HEADERS, body: JSON.stringify({ position: pos }), keepalive }).catch(() => {});
     }
   },
 
@@ -2484,7 +2487,7 @@ const player = {
 
   stopById(sessionId, keepalive = false) {
     if (!sessionId) return Promise.resolve();
-    return fetch('/api/live/stop', { method: 'POST', headers: API_HEADERS, body: stopBody(sessionId), keepalive }).catch(() => {});
+    return fetch('/api/live/stop', { method: 'POST', credentials: 'same-origin', headers: API_HEADERS, body: stopBody(sessionId), keepalive }).catch(() => {});
   },
 
   // The Tablo's session ends too, so a live channel's tuner is freed at once
@@ -2629,20 +2632,7 @@ const dual = {
   },
 
   // A tuner for an antenna channel: the same check as tuning one
-  async tunerOk(c) {
-    if (c.kind !== 'ota') return true;
-    let check = null;
-    try { check = await api('/api/live/tune_check'); } catch { return true; }
-    if (check && check.no_free_tuner) {
-      return !!await choose('All tuners are busy', `${c.name} needs a tuner of its own, and none is free right now.`, [{ label: 'Try anyway', value: 1 }, { label: 'Cancel', value: 0 }]);
-    }
-    if (check && check.warn && check.recordings_soon && check.recordings_soon.length) {
-      const first = check.recordings_soon[0];
-      return !!await choose('Not enough tuners', `${first.title} will start recording at ${fmt.time(first.start)}, and a second channel could make it fail.`,
-        [{ label: 'Watch anyway', value: 1 }, { label: 'Cancel', value: 0 }]);
-    }
-    return true;
-  },
+  tunerOk(c) { return c.kind !== 'ota' || tunerQuestion(`adding ${chLabel(c)}`); },
 
   async start(c) {
     if (!await this.tunerOk(c)) return;
@@ -3118,7 +3108,7 @@ const phoneRemote = {
       if (document.hidden) { await pause(2000); continue; }
       const began = Date.now();
       try {
-        const res = await fetch(`/api/remote/next?screen=${this.id}`, { headers: API_HEADERS });
+        const res = await fetch(`/api/remote/next?screen=${this.id}`, { credentials: 'same-origin', headers: API_HEADERS });
         if (!res.ok) throw new Error(String(res.status));
         const cmds = (await res.json()).commands || [];
         for (const c of cmds) await this.run(c);
@@ -3174,7 +3164,7 @@ const phoneRemote = {
     if (text !== this.last) this.changedAt = Date.now();
     this.last = text;
     this.lastSent = Date.now();
-    fetch('/api/remote/state', { method: 'POST', headers: API_HEADERS,
+    fetch('/api/remote/state', { method: 'POST', credentials: 'same-origin', headers: API_HEADERS,
       body: JSON.stringify({ screen: this.id, state: { ...now, at: this.changedAt } }) }).catch(() => {});
   },
 };
