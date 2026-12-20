@@ -13,6 +13,14 @@ from .settings import load_settings, save_settings
 
 # Newest first. Keep in step with packaging/release-notes.txt and the Store listing's "What's new".
 NOTES: Dict[str, List[str]] = {
+    "1.5.5": [
+        "The Antenna helper is on the TV too: open it from TV view's menu to measure a channel, hear the tone rise as you turn the antenna, check every channel and save positions to compare, right where the antenna is.",
+        "Start on, in TV view's menu, picks the page TabloView opens on, such as Live TV. Back from it leaves, as from Home.",
+        "While watching on a TV, the time shows at the top right when OK brings up the buttons.",
+        "A Tablo with no guide of its own (a legacy Tablo without a guide subscription) now gets one from Tablo's online listings. Recording from those listings isn't possible in TabloView, and the show pages say so.",
+        "The TV app (version 1.4) shows Connecting to TabloView instead of a black screen, reaches the computer even with a tethered phone or a VPN on the TV box, and finds the computer again if its address changes. To install it, enter the code 1607400 in Downloader.",
+        "Fixed: the picture quality meter could show 100 while the picture was breaking up. A damaged frame now also counts the frames that depend on it, and the badge shows the worst of the last 3 seconds.",
+    ],
     "1.5.4": [
         "Live TV jumps to a day: on the computer, pick it beside the Now arrows; on a TV, use the Day button or ⏩ and ⏪ on the remote. The guide's two weeks are a press or two away instead of dozens.",
         "Pages load much faster and download far less: Home, the Guide and Scheduled went from several megabytes of pictures to under one, and Live TV no longer holds up the rest of TabloView while it loads.",

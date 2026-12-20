@@ -21,6 +21,14 @@ TabloView is a fast desktop interface for your Tablo DVR. Browse and play your r
 Sign in with your own Tablo account. Your password goes only to Tablo's sign-in service and is never saved. TabloView runs only on your PC unless you turn on network access for other devices at home.
 
 ## What's new in this version
+1.5.5:
+• The Antenna helper on the TV, in TV view's menu
+• Start on: pick the page TV view opens on
+• The time in the TV player when OK shows the buttons
+• A guide for legacy Tablos without a subscription
+• The TV app connects more reliably (code 1607400 in Downloader)
+• Fixed: the quality meter could read 100 while breaking up
+
 1.5.4:
 • Live TV jumps to a day (Day button, or ⏩ ⏪ on a TV remote)
 • Pages load much faster and download far less
