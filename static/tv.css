@@ -292,3 +292,29 @@ body.mini-guide .epg { height: calc(100vh - 2vw - 16.875vw - 1.2vw - 4.4vw); }
 
 /* Profiles: who's watching, in the menu (tv.js useProfile) */
 .profile-dot { width: 2.1vw; height: 2.1vw; border-radius: 50%; flex-shrink: 0; display: grid; place-items: center; color: #fff; font-style: normal; font-size: 1.15vw; font-weight: 700; }
+
+/* Antenna helper: the buttons and channels on the left, the readout and results on the right */
+.ant { display: flex; gap: 2.4vw; align-items: flex-start; }
+.ant-side { width: 30vw; flex-shrink: 0; }
+.ant-actions { display: flex; flex-wrap: wrap; gap: 0.8vw; margin-bottom: 1.4vw; }
+.ant-chans .row { padding: 0.8vw 1.2vw; }
+.ant-chans .row.on { box-shadow: inset 0.3vw 0 0 var(--accent); }
+.ant-chans .row:disabled { opacity: 0.6; }
+.ant-chans .side { font-weight: 600; }
+.ant-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1.4vw; }
+.ant-big { padding: 2vw; border-radius: var(--radius); background: var(--surface); text-align: center; color: var(--text); }
+.ant-chan { font-size: 1.6vw; color: var(--dim); }
+.ant-score { font-size: 7vw; font-weight: 800; line-height: 1.1; }
+.ant-label { font-size: 1.8vw; font-weight: 600; margin-bottom: 0.4vw; }
+.ant-spark { display: block; width: 100%; height: 4vw; margin-top: 1vw; }
+.ant-panel { padding: 1.4vw 1.6vw; border-radius: var(--radius); background: var(--surface); line-height: 1.5; }
+.ant-panel .btn { margin-top: 1vw; }
+.ant-note { font-size: 1.1vw; line-height: 1.5; margin: 0; }
+.ant-table { border-collapse: collapse; margin-top: 0.8vw; font-size: 1.2vw; }
+.ant-table th, .ant-table td { padding: 0.35vw 0.9vw; text-align: left; white-space: nowrap; }
+.ant-table th { color: var(--dim); font-weight: 600; }
+.ant-table td.num { text-align: right; font-weight: 600; }
+.ant-table td.best { outline: 0.15vw solid currentColor; border-radius: 0.3vw; }
+.q-clean, .ant-chans .side.q-clean { color: #4cc26b; } .q-minor, .ant-chans .side.q-minor { color: #d9c23a; }
+.q-breaking, .ant-chans .side.q-breaking { color: #e8a33d; } .q-losing, .q-no_signal, .ant-chans .side.q-losing, .ant-chans .side.q-no_signal { color: var(--rec); }
+.ant-big.q-starting, .ant-big.q-idle { color: var(--text); }

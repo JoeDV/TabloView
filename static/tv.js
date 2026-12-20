@@ -66,6 +66,7 @@ const ICONS = {
   calendar: '<rect width="18" height="18" x="3" y="4" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>',
   monitor: '<rect width="20" height="14" x="2" y="3" rx="2"/><path d="M8 21h8M12 17v4"/>',
   phone: '<rect width="12" height="20" x="6" y="2" rx="2"/><path d="M11 18h2"/>',
+  antenna: '<path d="M2 12 7 2M7 12l5-10M12 12l5-10M17 12l5-10M4.5 7h15M12 16v6"/><path d="M2 12h20"/>',
   flag: '<path d="M4 22V4c2-1.3 4-2 6-1.4S14 5 16 5s3-.5 4-1v11c-1 .5-2 1-4 1s-4-2.4-6-3-4 .1-6 1.4"/>',
 };
 const svg = name => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[name]}</svg>`;
@@ -186,19 +187,20 @@ function pageMove(dir) {
 // Screens
 // ---------------------------------------------------------------------------
 // The screens the menu opens; others (a show, a recording) are reached from them, and Back returns
-const TOP_SCREENS = ['#/', '#/library', '#/live', '#/watchlist', '#/upcoming'];
+const TOP_SCREENS = ['#/', '#/library', '#/live', '#/watchlist', '#/upcoming', '#/antenna'];
+const START_SCREENS = TOP_SCREENS.filter(h => h !== '#/antenna');  // (a tool for an afternoon, not a place to open on)
 
 // The page TabloView opens on, on this TV (Menu → Start on): Home unless another was chosen. Back
 // from it leaves, as from Home
 function startScreen() {
   const s = stored('tv_start', '#/');
-  return TOP_SCREENS.includes(s) ? s : '#/';
+  return START_SCREENS.includes(s) ? s : '#/';
 }
 
 async function chooseStart() {
   const now = startScreen();
   const pick = await choose('Start on', 'The page TabloView opens on, on this TV.',
-    TOP_SCREENS.map(h => ({ label: (h === now ? '✓ ' : '') + PAGE_NAMES[h], value: h, primary: h === now })));
+    START_SCREENS.map(h => ({ label: (h === now ? '✓ ' : '') + PAGE_NAMES[h], value: h, primary: h === now })));
   if (!pick) return;
   try { localStorage.setItem('tv_start', pick); } catch { /* not kept: opens on Home */ }
 }
@@ -1298,6 +1300,7 @@ async function recTimes(a, title) {
 
 function route() {
   const h = location.hash || '#/';
+  if (h !== '#/antenna') antenna.leave();
   if (h !== '#/play' && player.open) player.close();
   if (h === '#/play') { if (!player.open) location.replace('#/'); return; }
   if (h === '#/library' || h === '#/recordings') return showLibrary();  // #/recordings: its 1.2.5 name
@@ -1306,8 +1309,319 @@ function route() {
   if (h === '#/live') return showLive();
   if (h === '#/watchlist') return showWatchlist();
   if (h === '#/upcoming') return showUpcoming();
+  if (h === '#/antenna') return antenna.show();
   return showHome();
 }
+
+// ---------------------------------------------------------------------------
+// Antenna helper (Michael2: more use at the TV than at the PC). As on the PC (static/app.js,
+// antenna): one antenna channel measured at a time without video, a big readout, a tone that rises
+// as reception improves, Check all channels for a scorecard per antenna position, and positions
+// saved on this TV to compare. Positions are named for the time (no typing with a remote). Leaving
+// the page, or the app, frees the tuner.
+// ---------------------------------------------------------------------------
+const ANT_SPOTS_KEY = 'tabloview.antennaSpots';
+const ANT_SCAN_SECONDS = 20;
+const ANT_LABELS = { clean: 'Clean picture', minor: 'Minor glitches', breaking: 'Breaking up', losing: 'Losing signal',
+                     starting: 'Tuning and measuring…', idle: 'Pick a channel to measure it' };
+const antQuality = score => score >= 99 ? 'clean' : score >= 90 ? 'minor' : score >= 50 ? 'breaking' : score > 0 ? 'losing' : 'no_signal';
+
+const antenna = {
+  sessionId: null, channel: null, data: null, timer: null, starting: false, problem: '', noPickup: false,
+  scan: null,      // { list, index, results, cancelled, waiting }
+  lastScan: null,  // the last finished check, until saved
+  tone: { on: false, ctx: null },
+  scanSeconds: ANT_SCAN_SECONDS,  // a channel (tests shorten it)
+
+  channels() { return ((state.live && state.live.channels) || []).filter(c => c.kind === 'ota' && !c.hidden); },
+
+  async show() {
+    loading('#/antenna');
+    try { await loadLive(); } catch (err) { return failed(err, '#/antenna'); }
+    if (location.hash !== '#/antenna') return;
+    const list = this.channels();
+    if (!list.length) return setScreen('<h1>Antenna helper</h1><div class="empty">No antenna channels on your Tablo.</div>', '#/antenna');
+    setScreen(`<h1>Antenna helper</h1>
+      <div class="ant">
+        <div class="ant-side">
+          <div class="ant-actions">
+            <button class="btn f" id="antAll" data-act="ant-all" data-key="ant-all"></button>
+            <button class="btn f" id="antTone" data-act="ant-tone" data-key="ant-tone"></button>
+            <button class="btn f" id="antStop" data-act="ant-stop" data-key="ant-stop">Stop</button>
+          </div>
+          <div class="rows ant-chans">${list.map(c => `<button class="row f" data-act="ant-measure" data-id="${esc(c.channel_id)}" data-key="ant-${esc(c.channel_id)}">
+            <div class="body"><div class="name">${esc(chLabel(c))}</div></div><div class="side" data-ant-side="${esc(c.channel_id)}"></div></button>`).join('')}</div>
+        </div>
+        <div class="ant-main">
+          <div class="ant-big" id="antBig"></div>
+          <div id="antScan"></div>
+          <div id="antSpots"></div>
+          <p class="dim ant-note">TabloView watches the channel through your Tablo and counts the parts of the picture that arrive damaged or not at all: 100% is a perfect picture right now. A channel that dips now and then needs attention even if it's usually at 100%. Measuring uses one of your Tablo's tuners.</p>
+        </div>
+      </div>`, '#/antenna');
+    this.render();
+  },
+
+  // Off the page (or the app hidden): stop checking and free the tuner
+  leave() {
+    if (this.scan) this.scan.cancelled = true;
+    if (this.sessionId || this.starting) this.stop({ keepalive: true });
+  },
+
+  async tunerOk() {
+    let check = null;
+    try { check = await api('/api/live/tune_check'); } catch { return true; }
+    if (check && check.no_free_tuner) {
+      return !!await choose('All tuners are busy', `Measuring needs a tuner of its own, and none is free right now${check.held ? ` (${check.held} still held by the Tablo from channels closed recently; it frees them on its own)` : ''}.`,
+        [{ label: 'Try anyway', value: 1 }, { label: 'Cancel', value: 0 }]);
+    }
+    if (check && check.warn && check.recordings_soon && check.recordings_soon.length) {
+      const first = check.recordings_soon[0];
+      return !!await choose('Not enough tuners', `${first.title} will start recording at ${fmt.time(first.start)}, and measuring now could make it fail.`,
+        [{ label: 'Measure anyway', value: 1 }, { label: 'Cancel', value: 0 }]);
+    }
+    return true;
+  },
+
+  async start(c, { quiet = false } = {}) {
+    await this.stop();
+    if (!quiet && !(await this.tunerOk())) return false;
+    if (location.hash !== '#/antenna') return false;
+    this.starting = true;
+    this.channel = c;
+    this.data = null;
+    this.problem = '';
+    this.noPickup = false;
+    this.render();
+    try {
+      const res = await api('/api/live/measure', { method: 'POST', body: JSON.stringify({ channel_id: c.channel_id }) });
+      this.sessionId = res.session_id;
+    } catch (err) {
+      this.starting = false;
+      this.lastStatus = err.status;
+      this.noPickup = err.status === 502;  // a tuner was free but the station couldn't be tuned: no signal, for aiming
+      this.problem = this.noPickup ? "The Tablo can't pick up this channel" : `Couldn't measure it: ${err.message}`;
+      this.render();
+      return false;
+    }
+    this.starting = false;
+    if (location.hash !== '#/antenna') { this.stop({ keepalive: true }); return false; }
+    this.timer = setInterval(() => this.poll(), 1000);
+    this.poll();
+    return true;
+  },
+
+  stop({ keepalive = false } = {}) {
+    clearInterval(this.timer);
+    this.timer = null;
+    const id = this.sessionId;
+    this.sessionId = null;
+    this.starting = false;
+    this.data = null;
+    if (!this.scan) { this.channel = null; this.problem = ''; this.noPickup = false; }
+    this.render();
+    if (!id) return Promise.resolve();
+    return fetch('/api/live/stop', { method: 'POST', headers: API_HEADERS, body: JSON.stringify({ session_id: id }), keepalive }).catch(() => {});
+  },
+
+  async poll() {
+    const id = this.sessionId;
+    if (!id) return;
+    let d;
+    try { d = await api(`/api/live/reception/${id}`); } catch { return; }
+    if (id !== this.sessionId || !d.available) return;
+    this.data = d;
+    this.renderBig();
+    this.beep(d);
+  },
+
+  // The tone: three beeps a second, 220 Hz at 0% up to 1,320 Hz at 100%; a low buzz for no signal
+  toggleTone() {
+    this.tone.on = !this.tone.on;
+    if (this.tone.on) {
+      try {
+        this.tone.ctx = this.tone.ctx || new (window.AudioContext || window.webkitAudioContext)();
+        this.tone.ctx.resume();
+      } catch { this.tone.on = false; }
+    }
+    this.render();
+  },
+
+  beep(d) {
+    const ctx = this.tone.ctx;
+    if (!this.tone.on || !ctx || d.score == null) return;
+    const lost = d.state === 'no_signal';
+    for (let i = 0; i < 3; i++) {
+      const t = ctx.currentTime + i * 0.33;
+      const osc = ctx.createOscillator(), gain = ctx.createGain();
+      osc.type = lost ? 'sawtooth' : 'sine';
+      osc.frequency.value = lost ? 110 : 220 + d.score * 11;
+      gain.gain.setValueAtTime(0.0001, t);
+      gain.gain.exponentialRampToValueAtTime(0.25, t + 0.01);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + (lost ? 0.3 : 0.12));
+      osc.connect(gain).connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.32);
+    }
+  },
+
+  // The Tablo keeps a tuner for 10-45 minutes after a channel closes: wait for one between channels
+  async waitForTuner() {
+    for (;;) {
+      if (!this.scan || this.scan.cancelled) return false;
+      let t = null;
+      try { t = await api('/api/live/tuners'); } catch { /* try anyway */ }
+      if (!t || !t.total || t.available > 0) { if (this.scan) this.scan.waiting = null; return true; }
+      if (!this.scan.waiting) this.scan.waiting = { since: Date.now() };
+      Object.assign(this.scan.waiting, { held: t.held || 0, total: t.total });
+      this.renderScan();
+      for (let s = 0; s < 15 && this.scan && !this.scan.cancelled; s++) await new Promise(r => setTimeout(r, 1000));
+    }
+  },
+
+  async checkAll() {
+    if (this.scan) { this.scan.cancelled = true; return; }
+    const list = this.channels();
+    if (!list.length || !(await this.tunerOk())) return;
+    let tuners = null;
+    try { tuners = await api('/api/live/tuners'); } catch { /* not important */ }
+    if (tuners && tuners.total && tuners.total <= 2 && list.length > tuners.available) {
+      const go = await choose('This may take a while', `Your Tablo has ${tuners.total} tuners, and it keeps each one busy for 10–45 minutes after a channel is checked, so the check waits for a tuner now and then. You can leave it running, or measure one channel at a time instead.`,
+        [{ label: 'Check all channels', value: 1 }, { label: 'Cancel', value: 0 }]);
+      if (!go) return;
+    }
+    this.lastScan = null;
+    this.scan = { list, index: 0, results: {}, cancelled: false, waiting: null };
+    this.render();
+    for (let i = 0; i < list.length && !this.scan.cancelled; i++) {
+      this.scan.index = i;
+      const c = list[i];
+      if (!(await this.waitForTuner())) break;
+      let ok = await this.start(c, { quiet: true });
+      if (!ok && this.lastStatus === 409 && (await this.waitForTuner())) ok = await this.start(c, { quiet: true });
+      for (let s = 0; s < this.scanSeconds && this.scan && !this.scan.cancelled; s++) {
+        await new Promise(r => setTimeout(r, 1000));
+        this.renderScan();
+      }
+      if (!this.scan || this.scan.cancelled) break;
+      const scores = ((this.data && this.data.history) || []).map(([, sc]) => sc);
+      this.scan.results[c.channel_id] = {
+        name: chLabel(c),
+        score: ok && scores.length ? Math.round(scores.reduce((a, b) => a + b, 0) / scores.length) : 0,
+        worst: ok && scores.length ? Math.round(Math.min(...scores)) : 0,
+        failed: !ok || !scores.length,
+        noPickup: !ok && this.noPickup,
+      };
+      this.renderScan();
+    }
+    const done = this.scan && !this.scan.cancelled;
+    const results = this.scan ? this.scan.results : {};
+    this.scan = null;
+    await this.stop();
+    this.lastScan = done ? results : null;
+    this.render();
+  },
+
+  spots() { try { return JSON.parse(localStorage.getItem(ANT_SPOTS_KEY) || '[]'); } catch { return []; } },
+  saveSpots(spots) { try { localStorage.setItem(ANT_SPOTS_KEY, JSON.stringify(spots.slice(-8))); } catch { /* not kept */ } },
+
+  saveSpot() {
+    if (!this.lastScan) return;
+    const spots = this.spots();
+    const at = new Date();
+    spots.push({ name: `Position ${spots.length + 1} · ${fmt.time(at)}`, at: at.toISOString(), results: this.lastScan });
+    this.saveSpots(spots);
+    this.lastScan = null;
+    this.render();
+    focusEl($('#antAll'));
+  },
+
+  async removeSpot() {
+    const spots = this.spots();
+    if (!spots.length) return;
+    const i = await choose('Remove a saved position', '', [...spots.map((s, n) => ({ label: s.name, value: String(n) })), { label: 'Cancel', value: null }]);
+    if (i == null) return;
+    spots.splice(Number(i), 1);
+    this.saveSpots(spots);
+    this.render();
+    focusEl($('#antAll'));
+  },
+
+  // --- Drawing (only the parts that change, so the highlight stays put)
+  render() {
+    if (!$('#antBig')) return;
+    $('#antAll').textContent = this.scan ? 'Cancel check' : 'Check all channels';
+    $('#antTone').textContent = this.tone.on ? 'Tone: On' : 'Tone: Off';
+    $('#antStop').classList.toggle('hidden', !(this.sessionId || this.starting) || !!this.scan);
+    document.querySelectorAll('[data-act="ant-measure"]').forEach(el => { el.disabled = !!this.scan; });
+    this.renderBig();
+    this.renderScan();
+    this.renderSpots();
+  },
+
+  renderBig() {
+    const big = $('#antBig');
+    if (!big) return;
+    const d = this.data;
+    const q = this.starting || (this.sessionId && (!d || d.score == null)) ? 'starting'
+      : d ? d.state : this.problem ? 'no_signal' : 'idle';
+    const score = d && d.score != null ? (d.state === 'no_signal' ? 'No signal' : `${d.score}%`) : this.noPickup ? 'No signal' : '';
+    const label = q === 'no_signal' ? (this.problem || 'Nothing is arriving') : ANT_LABELS[q] || '';
+    const recent = ((d && d.history) || []).filter(([ago]) => ago >= -60);
+    const pts = recent.map(([ago, s]) => `${((60 + ago) / 60 * 300).toFixed(1)},${(58 - s * 0.56).toFixed(1)}`).join(' ');
+    big.className = `ant-big q-${q}`;
+    big.innerHTML = `${this.channel ? `<div class="ant-chan">${esc(chLabel(this.channel))}</div>` : ''}
+      ${q === 'idle' ? '' : `<div class="ant-score">${esc(score) || (q === 'starting' ? '…' : '—')}</div>`}
+      <div class="ant-label">${esc(label)}</div>
+      ${d && d.worst ? `<div class="dim">Worst in the last 5 min: ${d.worst.score}% · ${d.dropouts} dropout${d.dropouts === 1 ? '' : 's'}</div>` : ''}
+      ${pts ? `<svg class="ant-spark" viewBox="0 0 300 60" preserveAspectRatio="none"><polyline points="${pts}" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round"/></svg>` : ''}`;
+    // The channel being measured, marked in the list
+    document.querySelectorAll('[data-act="ant-measure"]').forEach(el => el.classList.toggle('on', !!this.channel && el.dataset.id === this.channel.channel_id));
+  },
+
+  renderScan() {
+    const box = $('#antScan');
+    if (!box) return;
+    const sc = this.scan;
+    const results = sc ? sc.results : this.lastScan;
+    // Each channel's latest score beside it in the list
+    document.querySelectorAll('[data-ant-side]').forEach(el => {
+      const r = results && results[el.dataset.antSide];
+      el.className = `side ${r ? (r.failed ? 'q-no_signal' : `q-${antQuality(r.score)}`) : ''}`;
+      el.textContent = r ? (r.noPickup ? 'No signal' : r.failed ? 'Couldn’t measure' : `${r.score}% · worst ${r.worst}%`)
+        : sc && sc.list[sc.index] && sc.list[sc.index].channel_id === el.dataset.antSide ? 'Checking…' : '';
+    });
+    if (!results) { box.innerHTML = ''; return; }
+    if (sc) {
+      const c = sc.list[sc.index];
+      box.innerHTML = `<div class="ant-panel"><b>${sc.waiting ? 'Waiting for a free tuner to check' : 'Checking'} ${esc(chLabel(c))} (${sc.index + 1} of ${sc.list.length})…</b>
+        <div class="dim">${sc.waiting
+          ? `All ${sc.waiting.total} tuners are busy${sc.waiting.held ? ` (${sc.waiting.held} still held by the Tablo from channels just checked)` : ''}. The Tablo frees them on its own, usually within 10–45 minutes; the check carries on by itself. Waiting ${Math.round((Date.now() - sc.waiting.since) / 60000)} min so far.`
+          : `About ${this.scanSeconds} seconds a channel. Leave the antenna still.`}</div></div>`;
+    } else if (!box.querySelector('[data-act="ant-save"]')) {
+      box.innerHTML = `<div class="ant-panel"><b>Checked: this position</b>
+        <div class="dim">Each channel's average beside it in the list. Save it to compare with other positions.</div>
+        <button class="btn primary f" data-act="ant-save" data-key="ant-save">Save this position</button></div>`;
+    }
+  },
+
+  renderSpots() {
+    const box = $('#antSpots');
+    if (!box) return;
+    const spots = this.spots();
+    if (!spots.length) { box.innerHTML = ''; return; }
+    const ids = [], names = {};
+    for (const s of spots) for (const [id, r] of Object.entries(s.results)) if (!names[id]) { ids.push(id); names[id] = r.name; }
+    const rows = ids.map(id => {
+      const scores = spots.map(s => s.results[id] && !s.results[id].failed ? s.results[id].score : null);
+      const best = Math.max(...scores.map(x => x == null ? -1 : x));
+      return `<tr><td>${esc(names[id])}</td>${scores.map(x => `<td class="num ${x != null && x === best && spots.length > 1 ? 'best' : ''} ${x == null ? 'dim' : `q-${antQuality(x)}`}">${x == null ? '—' : `${x}%`}</td>`).join('')}</tr>`;
+    }).join('');
+    box.innerHTML = `<div class="ant-panel"><b>Saved positions</b> <span class="dim">· on this TV; the best for each channel is boxed</span>
+      <table class="ant-table"><tr><th></th>${spots.map(s => `<th>${esc(s.name)}</th>`).join('')}</tr>${rows}</table>
+      <button class="btn f" data-act="ant-remove" data-key="ant-remove">Remove a position</button></div>`;
+  },
+};
 
 // ---------------------------------------------------------------------------
 // Choices: a small box of big buttons. Resolves with the chosen value (null for Back)
@@ -2683,8 +2997,9 @@ function onClick(e) {
     // A page picked in the menu with a tap or click: the menu closes (it stayed open, holding the focus,
     // until a tap elsewhere). With the remote, the page's first tile takes the focus once it's loaded
     if (el.classList.contains('nav') && e.detail > 0) { el.blur(); $('#rail').classList.remove('open'); }
-    const home = (location.hash || '#/') === '#/';
-    // Between the menu's pages, Back goes to Home rather than through each one
+    const home = (location.hash || '#/') === startScreen();
+    // Between the menu's pages, Back goes to the start page (Home unless Start on says otherwise)
+    // rather than through each one
     if (el.classList.contains('nav') && !home) location.replace(el.dataset.go === '#/' ? '#/' : el.dataset.go);
     else location.hash = el.dataset.go;
     return;
@@ -2719,6 +3034,15 @@ function onClick(e) {
   else if (act === 'alert') alertAiring(Number(el.dataset.i));
   else if (act === 'phone-remote') phoneDialog();
   else if (act === 'start-on') chooseStart();
+  else if (act === 'ant-measure') {
+    const c = antenna.channels().find(x => x.channel_id === el.dataset.id);
+    if (c && !antenna.scan) antenna.start(c);
+  }
+  else if (act === 'ant-all') antenna.checkAll();
+  else if (act === 'ant-tone') antenna.toggleTone();
+  else if (act === 'ant-stop') { antenna.stop(); focusEl($('#antAll')); }
+  else if (act === 'ant-save') antenna.saveSpot();
+  else if (act === 'ant-remove') antenna.removeSpot();
   else if (act === 'switch-profile') switchProfile();
   else if (act === 'show-commercials') {
     // Find this show's commercial breaks (on the PC, in the background), as the PC's switch does
@@ -2770,7 +3094,7 @@ const PHONE_KEYS = {
   up: 'ArrowUp', down: 'ArrowDown', left: 'ArrowLeft', right: 'ArrowRight', ok: 'Enter', back: 'GoBack',
   playpause: 'MediaPlayPause', rewind: 'MediaRewind', forward: 'MediaFastForward', chup: 'ChannelUp', chdown: 'ChannelDown',
 };
-const PAGE_NAMES = { '#/': 'Home', '#/library': 'Library', '#/live': 'Live TV', '#/watchlist': 'Watch list', '#/upcoming': 'Coming up' };
+const PAGE_NAMES = { '#/': 'Home', '#/library': 'Library', '#/live': 'Live TV', '#/watchlist': 'Watch list', '#/upcoming': 'Coming up', '#/antenna': 'Antenna helper' };
 
 const phoneRemote = {
   id: null,
@@ -2941,7 +3265,9 @@ function init() {
     if (dual.on) applyShape(dual.video(), dual.s.id);
   });
   // Leaving the page: save where the recording got to and free the stream (and its tuner)
-  window.addEventListener('pagehide', () => player.close(true));
+  window.addEventListener('pagehide', () => { player.close(true); antenna.leave(); });
+  // The antenna helper's tuner too, as soon as the app or browser is left
+  document.addEventListener('visibilitychange', () => { if (document.hidden) antenna.leave(); });
   // Leaving the TV's browser (the remote's Home button) while something plays: it kept playing unseen
   // and was still going on coming back. Pause at once, and close after a while away (place saved,
   // live TV's tuner freed). Not on a PC: switching to another window counts as leaving there too,

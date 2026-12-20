@@ -1050,6 +1050,14 @@ export const SUITES = {
     await sleep(500);
     await b.ev(`focusRail(); true`);
     t.check('TV Start on: Back from Home then goes back, not out', await b.ev(`tvBack() === true`));
+    // Two pages picked in the menu from there, then Back: the start page again, not out of the app
+    await b.ev(`document.querySelector('.nav[data-go="#/library"]').click(); true`);
+    await sleep(500);
+    await b.ev(`document.querySelector('.nav[data-go="#/watchlist"]').click(); true`);
+    await sleep(500);
+    await b.ev(`focusRail(); tvBack(); true`);
+    await sleep(800);
+    t.check('TV Start on: Back from menu pages returns to the start page', await b.ev(`location.hash`) === '#/live');
     // A page opened by its address keeps its own page
     await b.send('Page.navigate', { url: `${BASE}/tv#/upcoming` });
     await b.waitFor(`typeof state !== 'undefined' && document.querySelector('.nav.active')`, 30000);
@@ -1066,11 +1074,76 @@ export const SUITES = {
     await sleep(500);
     t.check('TV player: the time shows with the bar', await b.ev(seen));
     await b.ev(`$('#player').classList.add('idle'); true`);
-    await sleep(500);
-    t.check('TV player: and fades with it', await b.ev(`getComputedStyle($('#osdClock')).opacity === '0'`));
+    t.check('TV player: and fades with it', await b.waitFor(`Number(getComputedStyle($('#osdClock')).opacity) < 0.05`, 3000));
     await b.ev(`$('#player').classList.remove('idle'); $('#player').classList.add('dual'); true`);
     t.check('TV player: not with two channels (their names are there)', await b.ev(`$('#osdClock').getBoundingClientRect().width === 0`));
     await b.ev(`clearTimeout(player.idleTimer); $('#player').classList.remove('dual'); $('#player').classList.add('hidden'); true`);
+  },
+
+  // TV view: the antenna helper (Michael2: more use at the TV). Measuring is faked (no tuner taken):
+  // the readout, the tone switch, Stop, Check all channels with Save and Remove, and the tuner freed
+  // on leaving the page
+  async tvantenna(b, t) {
+    await b.send('Page.navigate', { url: `${BASE}/tv#/antenna` });
+    if (!await b.waitFor(`typeof antenna !== 'undefined' && ($('#antBig') || /No antenna channels/.test($('#screen').textContent))`, 30000)) return t.check('TV antenna: the page opens', false);
+    if (!await b.ev(`!!$('#antBig')`)) return t.skip('TV antenna helper', 'no antenna channels');
+    const spotsWas = await b.ev(`localStorage.getItem('tabloview.antennaSpots')`);
+    await b.ev(`localStorage.removeItem('tabloview.antennaSpots'); (() => {
+      const f = window.fetch, reply = x => new Response(JSON.stringify(x), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      window.fetch = (url, o = {}) => {
+        const u = String(url);
+        if (u === '/api/live/measure') { window.__measured = (window.__measured || 0) + 1; return Promise.resolve(reply({ session_id: 'ant' + window.__measured })); }
+        if (u.startsWith('/api/live/reception/')) return Promise.resolve(reply({ available: true, score: 87, state: 'breaking', history: [[-3, 80], [-2, 90], [-1, 91]], worst: { score: 80 }, dropouts: 2 }));
+        if (u === '/api/live/tune_check') return Promise.resolve(reply({}));
+        if (u === '/api/live/tuners') return Promise.resolve(reply({ total: 4, available: 4 }));
+        if (u === '/api/live/stop') { (window.__stopped = window.__stopped || []).push(o.body || ''); return Promise.resolve(reply({ success: true })); }
+        return f(url, o);
+      };
+    })(); true`);
+    t.check('TV antenna: in the menu, and the menu still fits 720p', await b.ev(`!!document.querySelector('.nav[data-go="#/antenna"]')`)
+      && await (async () => {
+        await b.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 720, deviceScaleFactor: 1, mobile: false });
+        await sleep(300);
+        const ok = await b.ev(`[...document.querySelectorAll('#rail .nav:not(.hidden)')].every(x => x.getBoundingClientRect().bottom <= innerHeight)`);
+        await b.send('Emulation.clearDeviceMetricsOverride');
+        return ok;
+      })());
+    t.check('TV antenna: a row for each antenna channel', await b.ev(`document.querySelectorAll('[data-act="ant-measure"]').length === antenna.channels().length`));
+    // Measuring one
+    await b.ev(`const r = document.querySelector('[data-act="ant-measure"]'); focusEl(r); r.click(); true`);
+    await b.waitFor(`$('#antBig .ant-score') && $('#antBig .ant-score').textContent === '87%'`, 8000);
+    t.check('TV antenna: OK on a channel shows its score and state', await b.ev(`$('#antBig .ant-score').textContent === '87%' && /Breaking up/.test($('#antBig').textContent) && !!$('#antBig .ant-spark')`));
+    await sleep(1500);
+    t.check('TV antenna: the highlight stays on the channel while it updates', await b.ev(`document.activeElement.dataset.act === 'ant-measure' && document.activeElement.classList.contains('on')`));
+    await b.ev(`$('#antTone').click(); true`);
+    t.check('TV antenna: Tone switches on', await b.ev(`$('#antTone').textContent === 'Tone: On'`));
+    await b.ev(`$('#antTone').click(); true`);
+    t.check('TV antenna: Stop shows while measuring', await b.ev(`!$('#antStop').classList.contains('hidden')`));
+    await b.ev(`$('#antStop').click(); true`);
+    await sleep(300);
+    t.check('TV antenna: Stop frees the tuner', await b.ev(`(window.__stopped || []).some(body => body.includes('ant1')) && !antenna.sessionId && $('#antStop').classList.contains('hidden')`));
+    // Check all channels (two, a second each), save the position, remove it
+    await b.ev(`antenna.scanSeconds = 1; const all = antenna.channels; antenna.channels = () => all.call(antenna).slice(0, 2); $('#antAll').click(); true`);
+    await sleep(300);
+    t.check('TV antenna: Check all channels becomes Cancel check', await b.ev(`$('#antAll').textContent === 'Cancel check'`));
+    await b.waitFor(`!!document.querySelector('[data-act="ant-save"]')`, 20000);
+    t.check('TV antenna: each channel checked gets its score beside it', await b.ev(`[...document.querySelectorAll('[data-ant-side]')].filter(x => /87%/.test(x.textContent)).length === Math.min(2, antenna.channels().length)`));
+    await b.ev(`document.querySelector('[data-act="ant-save"]').click(); true`);
+    t.check('TV antenna: Save keeps the position, shown in a table', await b.ev(`JSON.parse(localStorage.getItem('tabloview.antennaSpots')).length === 1 && /Position 1/.test($('#antSpots').textContent) && !document.querySelector('[data-act="ant-save"]')`));
+    await b.ev(`document.querySelector('[data-act="ant-remove"]').click(); true`);
+    await b.waitFor(`!$('#dialog').classList.contains('hidden')`, 3000);
+    await b.ev(`document.querySelector('#dialog [data-choice="0"]').click(); true`);
+    await sleep(300);
+    t.check('TV antenna: Remove a position takes it away', await b.ev(`JSON.parse(localStorage.getItem('tabloview.antennaSpots') || '[]').length === 0 && !$('#antSpots').textContent`));
+    // Leaving the page while measuring frees the tuner
+    await b.ev(`antenna.channels = all; document.querySelector('[data-act="ant-measure"]').click(); true`);
+    await b.waitFor(`!!antenna.sessionId`, 8000);
+    const sid = await b.ev(`antenna.sessionId`);
+    await b.ev(`location.hash = '#/'; true`);
+    await sleep(500);
+    t.check('TV antenna: leaving the page frees the tuner', await b.ev(`(window.__stopped || []).some(body => body.includes(${JSON.stringify(sid)})) && !antenna.sessionId`));
+    t.check('TV antenna: not offered under Start on', !(await b.ev(`START_SCREENS.includes('#/antenna')`)));
+    await b.ev(`${spotsWas === null ? `localStorage.removeItem('tabloview.antennaSpots')` : `localStorage.setItem('tabloview.antennaSpots', ${JSON.stringify(spotsWas)})`}; true`);
   },
 
   // TV view on a stick with 1 GB (most Fire TV Sticks): Add a channel is still offered, and says why
