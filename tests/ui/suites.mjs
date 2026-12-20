@@ -1024,6 +1024,39 @@ export const SUITES = {
     await b.ev(`${was === null ? `localStorage.removeItem('tv_live_view')` : `localStorage.setItem('tv_live_view', ${JSON.stringify(was)})`}; true`);
   },
 
+  // TV view: Menu → Start on (Michael2: the app should open on the Guide). The chosen page opens
+  // TabloView, Back from it leaves (as from Home), and Home is still a Back away from it
+  async tvstart(b, t) {
+    await b.send('Page.navigate', { url: `${BASE}/tv` });
+    await b.waitFor(`typeof state !== 'undefined' && document.querySelector('[data-act="start-on"]')`, 30000);
+    const was = await b.ev(`localStorage.getItem('tv_start')`);
+    // Choosing it: the menu's Start on, then Live TV
+    await b.ev(`document.querySelector('[data-act="start-on"]').click(); true`);
+    await b.waitFor(`!$('#dialog').classList.contains('hidden')`, 5000);
+    t.check('TV Start on: lists the five pages, Home ticked', await b.ev(`(() => { const l = [...document.querySelectorAll('#dialog [data-choice]')].map(x => x.textContent); return l.length === 5 && l[0] === '✓ Home' && l.includes('Live TV'); })()`));
+    await b.ev(`[...document.querySelectorAll('#dialog [data-choice]')].find(x => x.textContent === 'Live TV').click(); true`);
+    t.check('TV Start on: saved for this TV', await b.ev(`localStorage.getItem('tv_start')`) === '#/live');
+    await b.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 720, deviceScaleFactor: 1, mobile: false });
+    await sleep(300);
+    t.check('TV Start on: the menu still fits a 720p screen', await b.ev(`[...document.querySelectorAll('#rail .nav:not(.hidden)')].every(x => x.getBoundingClientRect().bottom <= innerHeight)`));
+    await b.send('Emulation.clearDeviceMetricsOverride');
+    // Opening TabloView again: Live TV, with no step back to Home
+    await b.send('Page.navigate', { url: `${BASE}/tv` });
+    await b.waitFor(`typeof state !== 'undefined' && document.querySelector('.nav.active')`, 30000);
+    t.check('TV Start on: opens on Live TV', await b.ev(`location.hash === '#/live' && document.querySelector('.nav.active').dataset.go === '#/live'`));
+    await b.ev(`focusRail(); true`);
+    t.check('TV Start on: Back in its menu leaves the app', await b.ev(`tvBack() === false`));
+    await b.ev(`location.hash = '#/'; true`);
+    await sleep(500);
+    await b.ev(`focusRail(); true`);
+    t.check('TV Start on: Back from Home then goes back, not out', await b.ev(`tvBack() === true`));
+    // A page opened by its address keeps its own page
+    await b.send('Page.navigate', { url: `${BASE}/tv#/upcoming` });
+    await b.waitFor(`typeof state !== 'undefined' && document.querySelector('.nav.active')`, 30000);
+    t.check('TV Start on: an address with a page still opens that page', await b.ev(`location.hash === '#/upcoming'`));
+    await b.ev(`${was === null ? `localStorage.removeItem('tv_start')` : `localStorage.setItem('tv_start', ${JSON.stringify(was)})`}; true`);
+  },
+
   // TV view on a stick with 1 GB (most Fire TV Sticks): Add a channel is still offered, and says why
   // it can't when pressed, instead of opening the channel list. Nothing is tuned
   async tvlowmem(b, t) {

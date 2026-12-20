@@ -20,8 +20,8 @@ import sys
 import zipfile
 from pathlib import Path
 
-VERSION = "1.3"
-VERSION_CODE = 4
+VERSION = "1.4"
+VERSION_CODE = 5
 MIN_SDK, TARGET_SDK = 21, 34
 PACKAGE = "io.github.joedv.tabloview"
 

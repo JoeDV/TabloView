@@ -2,9 +2,15 @@ package io.github.joedv.tabloview;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.Context;
 import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.content.DialogInterface;
+import android.net.ConnectivityManager;
+import android.net.LinkAddress;
+import android.net.LinkProperties;
+import android.net.Network;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -42,7 +48,13 @@ import java.util.regex.Pattern;
  * the page and leaves the app from its first screen; Menu changes the PC's address. The PC's
  * address is found on the home network the first time, or typed. When TabloView can't be reached
  * (the PC asleep, the phone or TV off the home network), the app keeps checking and opens it again
- * by itself once it answers; Back on any of these questions goes back a step or leaves the app.
+ * by itself once it answers, or once the same computer turns up at a new address; Back on any of
+ * these questions goes back a step or leaves the app.
+ *
+ * Every check goes through the network the PC is on (the one whose subnet holds its address), and
+ * the page is opened through it too: with a phone tethered to the box, or a VPN, Android's main
+ * network is that one, and the home network's addresses weren't reached (a black screen while the
+ * page loaded for minutes, then "wasn't found").
  */
 public class MainActivity extends Activity {
     static final int PORT = 7070;
@@ -54,11 +66,19 @@ public class MainActivity extends Activity {
     private AlertDialog lostDialog;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable watch = this::checkLost;
+    private ConnectivityManager cm;
+    /** Showing "Connecting to TabloView…" while the address is checked: Back leaves */
+    private boolean connecting;
+    /** Which open() is current: an older one's answer is ignored */
+    private int attempt;
+    /** Checks since TabloView was lost: every few, look for the same computer at another address */
+    private int lostChecks;
 
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         prefs = getSharedPreferences("tabloview", MODE_PRIVATE);
+        cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
         web = new WebView(this);
         web.setBackgroundColor(Color.BLACK);
         WebSettings s = web.getSettings();
@@ -72,7 +92,13 @@ public class MainActivity extends Activity {
         web.setWebViewClient(new WebViewClient() {
             @Override
             public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
-                if (request.isForMainFrame()) cantReach();
+                if (request.isForMainFrame() && !connecting) cantReach();
+            }
+
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                // Back from TabloView's first page leaves, rather than showing "Connecting…" again
+                if (url != null && url.startsWith("http")) view.clearHistory();
             }
         });
         setContentView(web);
@@ -83,16 +109,52 @@ public class MainActivity extends Activity {
         else open(address);
     }
 
-    private void open(String address) {
+    /** "Connecting to TabloView at …" while TabloView is asked (a few seconds at most), then its TV
+     *  page through the network it's on; no answer: "Can't reach TabloView", which keeps checking.
+     *  (Opening the page straight away left a black screen for minutes when nothing answered.) */
+    private void open(final String address) {
         lost = false;
         handler.removeCallbacks(watch);
-        web.loadUrl(address + "/tv");
+        dismiss();
+        connecting = true;
+        final int mine = ++attempt;
+        String where = address.replaceFirst("^http://", "").replace("&", "&amp;").replace("<", "&lt;");
+        web.loadDataWithBaseURL(null, "<!DOCTYPE html><html><body style=\"margin:0;background:#000;color:#ddd;"
+                + "font:3vw sans-serif;display:flex;align-items:center;justify-content:center;height:100vh\">"
+                + "<div>Connecting to TabloView at " + where + "…</div></body></html>", "text/html", "UTF-8", null);
         web.requestFocus();
+        new Thread(() -> {
+            String host = address.replaceFirst("^http://", "");
+            String name = null;
+            for (int i = 0; i < 3 && name == null && mine == attempt; i++) {
+                name = tabloViewName(host);
+                if (name == null && i < 2) sleep(1000);  // Wi-Fi waking up with the box
+            }
+            final String found = name;
+            runOnUiThread(() -> {
+                if (mine != attempt || isFinishing()) return;
+                connecting = false;
+                if (found == null) { cantReach(); return; }
+                if (!found.isEmpty()) prefs.edit().putString("name", found).apply();
+                bindTo(networkFor(host));
+                web.loadUrl(address + "/tv");
+                web.requestFocus();
+            });
+        }).start();
     }
 
-    private void use(String address) {
-        prefs.edit().putString("address", address).apply();
+    private void use(String address, String name) {
+        SharedPreferences.Editor e = prefs.edit().putString("address", address);
+        if (name == null || name.isEmpty()) e.remove("name"); else e.putString("name", name);
+        e.apply();
         open(address);
+    }
+
+    private static void sleep(long ms) {
+        try {
+            Thread.sleep(ms);
+        } catch (InterruptedException ignored) {
+        }
     }
 
     // ---- The PC's address ----------------------------------------------------------------------
@@ -128,12 +190,12 @@ public class MainActivity extends Activity {
         if (found.size() == 1) {
             String[] f = found.get(0);
             b.setMessage(describe(f) + "\n\nIs that the computer running your TabloView?")
-                    .setPositiveButton("Use it", (d, w) -> use(f[0]))
+                    .setPositiveButton("Use it", (d, w) -> use(f[0], f[1]))
                     .setNeutralButton("Look again", (d, w) -> find());
         } else {
             String[] items = new String[found.size()];
             for (int i = 0; i < items.length; i++) items[i] = describe(found.get(i));
-            b.setItems(items, (d, i) -> use(found.get(i)[0]));
+            b.setItems(items, (d, i) -> use(found.get(i)[0], found.get(i)[1]));
         }
         dialog = b.show();
     }
@@ -167,18 +229,21 @@ public class MainActivity extends Activity {
                 .setTitle("TabloView's address")
                 .setMessage("As shown on the computer under Settings → Desktop & network, for example 192.168.1.50:7070")
                 .setView(input)
-                .setPositiveButton("Connect", (d, w) -> use(normalize(input.getText().toString())))
+                .setPositiveButton("Connect", (d, w) -> use(normalize(input.getText().toString()), null))
                 .setNeutralButton("Find it for me", (d, w) -> find())
                 .setOnCancelListener(backOut)
                 .show();
     }
 
     private void cantReach() {
+        connecting = false;
+        attempt++;
         web.loadUrl("about:blank");
         lost = true;
+        lostChecks = 0;
         showLost();
         handler.removeCallbacks(watch);
-        handler.postDelayed(watch, 5000);
+        handler.postDelayed(watch, 3000);
     }
 
     private void showLost() {
@@ -186,7 +251,8 @@ public class MainActivity extends Activity {
         dialog = lostDialog = new AlertDialog.Builder(this)
                 .setTitle("Can't reach TabloView")
                 .setMessage("TabloView didn't answer at " + prefs.getString("address", "") + ". Check that the computer "
-                        + "running it is on and awake, and that network access is turned on in TabloView.")
+                        + "running it is on and awake, and that network access is turned on in TabloView. "
+                        + "This TV keeps checking and opens TabloView as soon as it answers.")
                 .setPositiveButton("Try again", (d, w) -> open(prefs.getString("address", "")))
                 .setNeutralButton("Find it again", (d, w) -> find())
                 .setNegativeButton("Type the address", (d, w) -> ask())
@@ -196,17 +262,28 @@ public class MainActivity extends Activity {
 
     /** While TabloView can't be reached, ask it every few seconds (in the background, so the question
      *  stays put) and open it again as soon as it answers, unless another question is being answered.
-     *  Coming back to the app (after reconnecting the Wi-Fi, say) asks at once. */
+     *  Every sixth check (the first included), also look on the home network for the same computer
+     *  (by its name) at another address: the router can give the PC a new one. Coming back to the
+     *  app (after reconnecting the Wi-Fi, say) asks at once. */
     private void checkLost() {
         if (!lost) return;
         final String address = prefs.getString("address", "");
+        final String name = prefs.getString("name", "");
+        final boolean look = !name.isEmpty() && lostChecks++ % 6 == 0;
         new Thread(() -> {
-            boolean back = tabloViewName(address.replaceFirst("^http://", "")) != null;
+            String reached = tabloViewName(address.replaceFirst("^http://", "")) != null ? address : null;
+            if (reached == null && look) {
+                for (String[] f : scan()) {
+                    if (name.equals(f[1])) { reached = f[0]; break; }
+                }
+            }
+            final String to = reached;
             runOnUiThread(() -> {
                 if (!lost || isFinishing()) return;
-                if (back && dialog == lostDialog && dialog != null && dialog.isShowing()) {
+                if (to != null && dialog == lostDialog && dialog != null && dialog.isShowing()) {
                     dismiss();
-                    open(address);
+                    if (!to.equals(address)) prefs.edit().putString("address", to).apply();
+                    open(to);
                 } else {
                     handler.removeCallbacks(watch);
                     handler.postDelayed(watch, 5000);
@@ -235,29 +312,94 @@ public class MainActivity extends Activity {
         return a;
     }
 
-    /** Every address on this TV's subnet(s) where TabloView answers its public status check, with the
-     *  computer's name: {address, name}, in address order. */
-    private static List<String[]> scan() {
-        List<String> hosts = new ArrayList<>();
+    // ---- Networks ------------------------------------------------------------------------------
+
+    /** This TV's own home-network addresses, each with the network it's on (null: not known, so
+     *  Android's main network is used). */
+    private List<Object[]> ownAddresses() {
+        List<Object[]> out = new ArrayList<>();
         try {
-            for (NetworkInterface ni : Collections.list(NetworkInterface.getNetworkInterfaces())) {
-                if (!ni.isUp() || ni.isLoopback()) continue;
-                for (InetAddress a : Collections.list(ni.getInetAddresses())) {
-                    if (!(a instanceof Inet4Address) || !a.isSiteLocalAddress()) continue;
-                    byte[] b = a.getAddress();
-                    String prefix = (b[0] & 255) + "." + (b[1] & 255) + "." + (b[2] & 255) + ".";
-                    for (int i = 1; i < 255; i++) if (i != (b[3] & 255)) hosts.add(prefix + i);
+            for (Network n : cm.getAllNetworks()) {
+                LinkProperties lp = cm.getLinkProperties(n);
+                if (lp == null) continue;
+                for (LinkAddress la : lp.getLinkAddresses()) {
+                    InetAddress a = la.getAddress();
+                    if (a instanceof Inet4Address && a.isSiteLocalAddress()) out.add(new Object[] {a, n, la.getPrefixLength()});
                 }
             }
         } catch (Exception ignored) {
-            return new ArrayList<>();
+        }
+        if (!out.isEmpty()) return out;
+        try {  // No network details (shouldn't happen): this TV's addresses as before
+            for (NetworkInterface ni : Collections.list(NetworkInterface.getNetworkInterfaces())) {
+                if (!ni.isUp() || ni.isLoopback()) continue;
+                for (InetAddress a : Collections.list(ni.getInetAddresses())) {
+                    if (a instanceof Inet4Address && a.isSiteLocalAddress()) out.add(new Object[] {a, null, 24});
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return out;
+    }
+
+    /** The network whose subnet holds this address ("192.168.1.95:7070"), or null (a name, or an
+     *  address elsewhere: Android's main network then). */
+    private Network networkFor(String host) {
+        String ip = host.replaceFirst(":\\d+$", "");
+        if (!ip.matches("\\d+\\.\\d+\\.\\d+\\.\\d+")) return null;
+        byte[] target;
+        try {
+            target = InetAddress.getByName(ip).getAddress();
+        } catch (Exception e) {
+            return null;
+        }
+        for (Object[] own : ownAddresses()) {
+            if (own[1] != null && sameSubnet(((InetAddress) own[0]).getAddress(), target, (Integer) own[2])) return (Network) own[1];
+        }
+        return null;
+    }
+
+    static boolean sameSubnet(byte[] a, byte[] b, int prefix) {
+        if (a.length != b.length) return false;
+        for (int i = 0; i < a.length; i++) {
+            int bits = Math.max(0, Math.min(8, prefix - i * 8));
+            int mask = bits == 0 ? 0 : (0xff << (8 - bits)) & 0xff;
+            if ((a[i] & mask) != (b[i] & mask)) return false;
+        }
+        return true;
+    }
+
+    /** The page (WebView) goes through this network from now on; null: Android's main network. */
+    @SuppressWarnings("deprecation")
+    private void bindTo(Network n) {
+        try {
+            if (Build.VERSION.SDK_INT >= 23) cm.bindProcessToNetwork(n);
+            else ConnectivityManager.setProcessDefaultNetwork(n);
+        } catch (Exception ignored) {  // the network just went away: the main one, then
+        }
+    }
+
+    /** Every address on this TV's subnet(s) where TabloView answers its public status check, with the
+     *  computer's name: {address, name}, in address order. Each subnet is searched through its own
+     *  network (Wi-Fi, Ethernet, a tethered phone), not only Android's main one. */
+    private List<String[]> scan() {
+        List<String> hosts = new ArrayList<>();
+        final List<Network> via = new ArrayList<>();
+        for (Object[] own : ownAddresses()) {
+            byte[] b = ((InetAddress) own[0]).getAddress();
+            String prefix = (b[0] & 255) + "." + (b[1] & 255) + "." + (b[2] & 255) + ".";
+            for (int i = 1; i < 255; i++) {
+                if (i == (b[3] & 255) || hosts.contains(prefix + i)) continue;
+                hosts.add(prefix + i);
+                via.add((Network) own[1]);
+            }
         }
         final String[][] found = new String[hosts.size()][];
         ExecutorService pool = Executors.newFixedThreadPool(48);
         for (int i = 0; i < hosts.size(); i++) {
             final int n = i;
             pool.execute(() -> {
-                String name = tabloViewName(hosts.get(n));
+                String name = tabloViewName(hosts.get(n), via.get(n));
                 if (name != null) found[n] = new String[] {"http://" + hosts.get(n) + ":" + PORT, name};
             });
         }
@@ -272,12 +414,18 @@ public class MainActivity extends Activity {
         return out;
     }
 
-    /** The computer's name if TabloView answers there ("" from TabloView before 1.2.9), else null. */
-    private static String tabloViewName(String host) {
+    /** The computer's name if TabloView answers there ("" from TabloView before 1.2.9), else null.
+     *  Asked through the network the address is on. */
+    private String tabloViewName(String host) {
+        return tabloViewName(host, networkFor(host));
+    }
+
+    private static String tabloViewName(String host, Network via) {
         HttpURLConnection c = null;
         try {
             String where = host.matches(".*:\\d+$") ? host : host + ":" + PORT;
-            c = (HttpURLConnection) new URL("http://" + where + "/api/lan/status").openConnection();
+            URL url = new URL("http://" + where + "/api/lan/status");
+            c = (HttpURLConnection) (via != null ? via.openConnection(url) : url.openConnection());
             c.setConnectTimeout(700);
             c.setReadTimeout(1500);
             if (c.getResponseCode() != 200) return null;
@@ -300,6 +448,10 @@ public class MainActivity extends Activity {
     @Override
     public boolean dispatchKeyEvent(KeyEvent e) {
         int k = e.getKeyCode();
+        if (k == KeyEvent.KEYCODE_BACK && connecting) {
+            if (e.getAction() == KeyEvent.ACTION_UP) finish();
+            return true;
+        }
         if (k == KeyEvent.KEYCODE_BACK) {
             // The page decides (close the player, back a screen); from its first screen, leave
             if (e.getAction() == KeyEvent.ACTION_UP) {

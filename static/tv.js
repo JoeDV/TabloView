@@ -66,6 +66,7 @@ const ICONS = {
   calendar: '<rect width="18" height="18" x="3" y="4" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>',
   monitor: '<rect width="20" height="14" x="2" y="3" rx="2"/><path d="M8 21h8M12 17v4"/>',
   phone: '<rect width="12" height="20" x="6" y="2" rx="2"/><path d="M11 18h2"/>',
+  flag: '<path d="M4 22V4c2-1.3 4-2 6-1.4S14 5 16 5s3-.5 4-1v11c-1 .5-2 1-4 1s-4-2.4-6-3-4 .1-6 1.4"/>',
 };
 const svg = name => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[name]}</svg>`;
 
@@ -186,6 +187,21 @@ function pageMove(dir) {
 // ---------------------------------------------------------------------------
 // The screens the menu opens; others (a show, a recording) are reached from them, and Back returns
 const TOP_SCREENS = ['#/', '#/library', '#/live', '#/watchlist', '#/upcoming'];
+
+// The page TabloView opens on, on this TV (Menu → Start on): Home unless another was chosen. Back
+// from it leaves, as from Home
+function startScreen() {
+  const s = stored('tv_start', '#/');
+  return TOP_SCREENS.includes(s) ? s : '#/';
+}
+
+async function chooseStart() {
+  const now = startScreen();
+  const pick = await choose('Start on', 'The page TabloView opens on, on this TV.',
+    TOP_SCREENS.map(h => ({ label: (h === now ? '✓ ' : '') + PAGE_NAMES[h], value: h, primary: h === now })));
+  if (!pick) return;
+  try { localStorage.setItem('tv_start', pick); } catch { /* not kept: opens on Home */ }
+}
 
 function setScreen(html, tab) {
   document.querySelectorAll('.nav').forEach(t => t.classList.toggle('active', t.dataset.go === tab));
@@ -2546,7 +2562,7 @@ const isGuideKey = e => e.key === 'Guide' || [172, 458, 10073].includes(e.keyCod
 // The app's Back button: do what Back does here, or say there's nothing to go back to (the app
 // then closes, as Back on an app's first screen does): on Home, with the menu open
 window.tvBack = () => {
-  const home = (location.hash || '#/') === '#/' && !player.open && !dialogDone && inRail(document.activeElement);
+  const home = (location.hash || '#/') === startScreen() && !player.open && !dialogDone && inRail(document.activeElement);
   if (home) return false;
   onKey({ key: 'GoBack', keyCode: 4, target: document.body, preventDefault() {} });
   return true;
@@ -2637,12 +2653,13 @@ function onKey(e) {
     return;
   }
   // Back: from a show or a recording, to where it was opened from; on a page the menu opens, the
-  // menu first, then Home. Back in Home's menu is left to the browser (leaving).
+  // menu first, then back through the pages. Back in the start page's menu is left to the browser
+  // (leaving; in the app, the app closes).
   if (!isBack(e)) return;
   const h = location.hash || '#/';
   if (!TOP_SCREENS.includes(h) && h !== '#/recordings') { e.preventDefault(); history.back(); return; }
   if (!inRail(cur)) { e.preventDefault(); focusRail(); return; }
-  if (h !== '#/') { e.preventDefault(); history.back(); }
+  if (h !== startScreen()) { e.preventDefault(); history.back(); }
 }
 
 function onClick(e) {
@@ -2700,6 +2717,7 @@ function onClick(e) {
   else if (act === 'g-day') pickGuideDay();
   else if (act === 'alert') alertAiring(Number(el.dataset.i));
   else if (act === 'phone-remote') phoneDialog();
+  else if (act === 'start-on') chooseStart();
   else if (act === 'switch-profile') switchProfile();
   else if (act === 'show-commercials') {
     // Find this show's commercial breaks (on the PC, in the background), as the PC's switch does
@@ -2959,6 +2977,8 @@ function init() {
   setInterval(() => reminders.check(), 30000);
   api('/api/settings').then(s => { state.shapes = s.picture_shapes || {}; state.stopAfterSearch = s.stop_after_search !== false; }).catch(() => {});
   if (location.hash === '#/play') location.replace('#/');
+  // Opening TabloView (not a reload of another page): the chosen start page, without a history step
+  if ((location.hash || '#/') === '#/' && startScreen() !== '#/') history.replaceState(null, '', startScreen());
   // Who's watching first (with profiles), so every list is theirs
   loadProfiles().finally(() => { route(); phoneRemote.start(); });
 }
