@@ -23,7 +23,7 @@ from ..database import (
 )
 from ..schedule_check import find_conflicts, find_alternatives
 from ..tablo_client import tablo_manager
-from .. import background
+from .. import background, cloud_guide
 from ..sync_service import sync_service, extract_image_url
 from .live import pick_logo
 
@@ -200,6 +200,8 @@ def _guide_path(path: str) -> str:
     p = (path or "").strip()
     if not p.startswith("/"):
         p = "/" + p
+    if cloud_guide.is_cloud(p):
+        raise HTTPException(status_code=409, detail=cloud_guide.CLOUD_ONLY)
     if ".." in p.split("/") or not _GUIDE_PATH.match(p):
         raise HTTPException(status_code=400, detail="Invalid guide path")
     return p
@@ -253,6 +255,11 @@ async def list_scheduled_shows():
 @router.get("/series")
 async def get_guide_series_details(path: str = Query(..., description="Guide series path, e.g. /guide/series/163949")):
     """Get single guide show details from database or live Tablo."""
+    if cloud_guide.is_cloud(path):
+        show = get_guide_show_by_path(path)  # from Tablo's online listings (app/cloud_guide.py)
+        if not show:
+            raise HTTPException(status_code=404, detail="Guide show not found")
+        return show
     path = _guide_path(path)
     show = get_guide_show_by_path(path)
     if not show and tablo_manager.is_authenticated:
@@ -441,6 +448,10 @@ async def get_series_upcoming_episodes(series_path: str = Query(...)):
     if not tablo_manager.is_authenticated:
         raise HTTPException(status_code=400, detail="Tablo device is not connected")
 
+    if cloud_guide.is_cloud(series_path):
+        episodes = await cloud_episodes(series_path)
+        return {"series_path": series_path, "count": len(episodes), "episodes": episodes,
+                "cant_record": cloud_guide.CLOUD_ONLY}
     series_path = _guide_path(series_path)
 
     try:
@@ -512,6 +523,29 @@ async def get_series_upcoming_episodes(series_path: str = Query(...)):
         raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error fetching upcoming airings: {e}")
+
+
+async def cloud_episodes(series_path: str) -> List[Dict[str, Any]]:
+    """A show's upcoming airings from Tablo's online listings, in /series/episodes' shape."""
+    from ..database import get_connection
+    from .live import add_channel_details
+    with get_connection() as conn:
+        rows = [dict(r) for r in conn.execute(
+            "SELECT * FROM guide_airings WHERE series_path = ? ORDER BY air_datetime", (series_path,))]
+    await add_channel_details(rows)
+    return [{
+        "path": r["path"], "object_id": None, "series_path": series_path,
+        "title": r["episode_title"], "description": "",
+        "season_number": r["season_number"], "episode_number": r["episode_number"], "orig_air_date": "",
+        "air_datetime": r["air_datetime"], "duration": r["duration"],
+        "channel": {"call_sign": r["channel_call_sign"],
+                    "major": int(r["channel_number"].split(".")[0]) if r.get("channel_number") else None,
+                    "minor": int(r["channel_number"].split(".")[1]) if r.get("channel_number") else None,
+                    "network": r["channel_network"] or "", "logo_url": r.get("channel_logo")},
+        "qualifiers": json.loads(r["qualifiers"] or "[]"),
+        "is_scheduled": False, "schedule_state": "none", "schedule_qualifier": "none",
+        "after_game": None, "offsets": {"start": 0, "end": 0, "source": "none"},
+    } for r in rows]
 
 
 @router.post("/episodes/schedule")

@@ -1231,6 +1231,20 @@ def prune_guide_airings(paths: List[str]) -> int:
     return len(gone)
 
 
+def forget_cloud_guide(keep: Optional[set] = None) -> int:
+    """Remove guide shows from Tablo's online listings (app/cloud_guide.py) other than `keep`, and
+    with no `keep` their airings too (the Tablo has a guide of its own again). Returns how many."""
+    with get_connection() as conn:
+        gone = [r["path"] for r in conn.execute("SELECT path FROM guide_shows WHERE path LIKE '/cloud/%'")
+                if not keep or r["path"] not in keep]
+        conn.executemany("DELETE FROM guide_shows WHERE path = ?", [(p,) for p in gone])
+        if keep is None:
+            gone += [r["path"] for r in conn.execute("SELECT path FROM guide_airings WHERE path LIKE '/cloud/%'")]
+            conn.execute("DELETE FROM guide_airings WHERE path LIKE '/cloud/%'")
+        conn.commit()
+    return len(gone)
+
+
 def update_airing_schedule_states(states: Dict[str, str], skip_reasons: Optional[Dict[str, str]] = None):
     """Set the Tablo record status ('scheduled' / 'none' / ...) for specific airing paths, and why it
     skips them (cleared when not given)."""

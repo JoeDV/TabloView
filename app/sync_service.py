@@ -26,6 +26,7 @@ from .database import (
     batch_upsert_guide_airings,
     prune_guide_airings,
     clear_stale_schedule_rules,
+    forget_cloud_guide,
 )
 
 
@@ -462,12 +463,20 @@ class LibrarySyncService:
 
         # Also sync all upcoming guide airings to detect Primetime New and Season Premieres
         incomplete: Optional[Dict[str, Any]] = {"missing": None, "total": None}  # until the airings arrive
+        tablo_airings: Optional[int] = None  # how many the Tablo's own guide lists
         try:
             print("[GuideSync] Syncing upcoming broadcast airings for Primetime & Premiere detection...")
             airings_resp = await tablo_manager.request_bulk("GET", "/guide/airings")
             if airings_resp.status_code == 200:
                 airing_paths = airings_resp.json()
                 if isinstance(airing_paths, list):
+                    tablo_airings = len(airing_paths)
+                    if not airing_paths:
+                        # No guide of its own (a legacy Tablo without a subscription): Tablo's online
+                        # listings instead (app/cloud_guide.py), kept until the Tablo lists some again
+                        incomplete = await self._sync_cloud_guide()
+                        airing_paths = None
+                if airing_paths:
                     prune_guide_airings(airing_paths)
                     print(f"[GuideSync] Fetching {len(airing_paths)} upcoming airings")
                     if first:
@@ -488,6 +497,11 @@ class LibrarySyncService:
                                   if fetch_incomplete(len(airing_paths), saved) else None)
         except Exception as e:
             print(f"[GuideSync] Error syncing guide airings: {e}")
+        if tablo_airings:
+            gone = forget_cloud_guide()
+            if gone:
+                print(f"[GuideSync] The Tablo has a guide again: {gone} entries from the online listings removed")
+                set_sync_meta("guide_source", "tablo")
 
         # An unfinished load leaves gaps (recordings missing from Scheduled): say so, and try again
         # in GUIDE_RETRY_SECONDS rather than GUIDE_SYNC_HOURS (auto_sync_loop)
@@ -498,6 +512,24 @@ class LibrarySyncService:
         else:
             self.guide_incomplete = None
         return {"status": "success" if not incomplete else "incomplete", "count": total_synced, "synced_at": now_iso}
+
+
+    async def _sync_cloud_guide(self) -> Optional[Dict[str, Any]]:
+        """Fill the guide from Tablo's online listings; returns the 'incomplete' note if that failed."""
+        from . import cloud_guide
+        print("[GuideSync] The Tablo has no guide of its own: using Tablo's online listings")
+        try:
+            show_rows, airing_rows = await cloud_guide.fetch()
+        except Exception as e:
+            print(f"[GuideSync] Couldn't read the online listings: {e}")
+            return {"missing": None, "total": None}
+        await asyncio.to_thread(save_guide_shows, show_rows)
+        await asyncio.to_thread(batch_upsert_guide_airings, airing_rows)
+        prune_guide_airings([r["path"] for r in airing_rows])
+        forget_cloud_guide(keep={r["path"] for r in show_rows})
+        set_sync_meta("guide_source", "cloud")
+        print(f"[GuideSync] Saved {len(show_rows)} shows and {len(airing_rows)} airings from the online listings")
+        return None
 
 
 def _age_seconds(iso: Optional[str]) -> float:

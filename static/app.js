@@ -820,7 +820,11 @@ function continueCard(ep) {
     </div>`;
 }
 
+// Shows and airings from Tablo's online listings (a Tablo with no guide of its own): nothing to record
+const fromListings = path => String(path || '').startsWith('/cloud/');
+
 function recButton(g) {
+  if (fromListings(g.path)) return '';
   const rule = g.schedule_rule || 'none';
   const on = rule === 'new' || rule === 'all';
   return `<button class="rec-btn ${on ? 'on' : 'off'}" data-action="rec-menu" data-path="${esc(g.path)}" data-rule-path="${esc(g.path)}" title="Series recording">
@@ -2625,6 +2629,7 @@ PAGES.series = async (r, token) => {
 };
 
 function ruleControl(g) {
+  if (fromListings(g.path)) return '';
   const rule = g.schedule_rule || 'none';
   const b = (value, label) => `<button data-action="set-rule" data-path="${esc(g.path)}" data-rule="${value}" class="${rule === value ? 'active' : ''}">${label}</button>`;
   return `<div class="segmented rule" data-rule-control="${esc(g.path)}">${b('none', "Don't record")}${b('new', 'New episodes')}${b('all', 'All episodes')}</div>`;
@@ -2654,8 +2659,9 @@ async function loadSeriesAirings(path, token) {
     if (token !== undefined && stale(token)) return;
     const eps = res.episodes || [];
     const sub = $('#airingsSub');
-    if (sub) sub.textContent = eps.length ? `${plural(eps.length, 'airing')} · ${eps.filter(e => e.is_scheduled).length} set to record` : '';
-    box.innerHTML = eps.length ? eps.map(airingRow).join('') : emptyState('No upcoming airings', 'Nothing from this series is in the guide for the next two weeks.');
+    if (sub) sub.textContent = !eps.length ? '' : res.cant_record ? plural(eps.length, 'airing') : `${plural(eps.length, 'airing')} · ${eps.filter(e => e.is_scheduled).length} set to record`;
+    const note = res.cant_record ? `<div class="loading-line">${icon('info', 16)}${esc(res.cant_record)}</div>` : '';
+    box.innerHTML = note + (eps.length ? eps.map(airingRow).join('') : emptyState('No upcoming airings', 'Nothing from this series is in the guide for the next two weeks.'));
     state.seriesAirings = { sub: sub ? sub.textContent : '', html: box.innerHTML };
   } catch (err) {
     if (box) box.innerHTML = `<div class="loading-line" style="color:var(--rec)">${icon('alert', 16)}Couldn't load airings: ${esc(err.message)}</div>`;
@@ -2681,9 +2687,9 @@ function airingRow(ep) {
         ${ep.description ? `<div class="row-sub" title="${esc(ep.description)}">${esc(ep.description)}</div>` : ''}
       </div>
       <div>${isNew ? '<span class="tag tag-new">NEW</span>' : ''}</div>
-      <button class="toggle-rec ${ep.is_scheduled ? 'on' : ''}" data-action="toggle-airing" data-path="${esc(ep.path)}" data-on="${ep.is_scheduled ? '1' : ''}">
+      ${fromListings(ep.path) ? '<span></span>' : `<button class="toggle-rec ${ep.is_scheduled ? 'on' : ''}" data-action="toggle-airing" data-path="${esc(ep.path)}" data-on="${ep.is_scheduled ? '1' : ''}">
         ${ep.is_scheduled ? `${icon('check', 14)}Recording` : `${icon('plus', 14)}Record`}
-      </button>
+      </button>`}
     </div>`;
 }
 
