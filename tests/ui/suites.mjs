@@ -188,6 +188,8 @@ export const SUITES = {
     t.check('Help search narrows the topics', shown > 0 && shown < (await b.ev(`document.querySelectorAll('.help-page .set-nav-item').length`)), `${shown} topics`);
     await b.go('#/help?topic=help-faq', `document.querySelector('#help-faq .help-q')`);
     t.check('A Help link opens its topic, questions folded', /Questions/.test(await b.ev(`document.querySelector('.help h2').textContent`)) && !(await b.ev(`document.querySelector('.help-q').open`)));
+    const qs = await b.ev(`document.querySelectorAll('#help-faq .help-q').length`);
+    t.check('The FAQ folds every question, its links going to topics that exist', qs >= 20 && await b.ev(`[...document.querySelectorAll('#help-faq a[href^="#/help?topic="]')].every(a => !!helpGuide.find(g => '#/help?topic=' + g.id === a.getAttribute('href')))`), `${qs} questions`);
   },
 
   async library(b, t) {
