@@ -1240,6 +1240,30 @@ export const SUITES = {
     }
   },
 
+  async tvended(b, t) {
+    // The end of a recording goes back to its page, also where the browser's Back doesn't step back
+    // (the TV app on a Pixel phone stayed on "Finished", 1.5.5)
+    let ep;
+    for (const show of (await api('/api/shows')).shows) {
+      ep = (await api(`/api/shows/episodes?show_id=${encodeURIComponent(show.id)}`)).episodes.find(e => e.recording_state === 'finished');
+      if (ep) break;
+    }
+    if (!ep) return t.skip('TV: end of a recording', 'needs a finished recording');
+    const page = `#/ep/${encodeURIComponent(ep.id)}`;
+    await b.send('Page.navigate', { url: `${BASE}/tv` });
+    await b.waitFor(`typeof player !== 'undefined' && typeof remember === 'function'`, 30000);
+    await b.ev(`remember([${JSON.stringify(ep)}]); location.hash = ${JSON.stringify(page)}, true`);  // (as the show's page would have)
+    t.check('TV: the recording\'s page', await b.waitFor(`location.hash === ${JSON.stringify(page)} && document.querySelector('.detail')`, 15000));
+    // (the player opened on the recording without a stream: this is about what happens at its end)
+    await b.ev(`player.show('End test'); player.s = { kind: 'rec', id: ${JSON.stringify(ep.id)}, ep: ${JSON.stringify(ep)} }, true`);
+    t.check('TV: the player is open', await b.waitFor(`player.open && location.hash === '#/play'`, 5000));
+    await b.ev(`state.run = null; state.autoplay = false; window.__back = history.back; history.back = () => {}; player.ended(), true`);
+    t.check('TV: it says Finished', await b.ev(`/Finished/.test(document.body.innerText)`));
+    t.check('TV: ...and goes back to the recording\'s page even where Back does nothing', await b.waitFor(`!player.open && location.hash === ${JSON.stringify(page)}`, 6000),
+      await b.ev(`JSON.stringify({ open: player.open, hash: location.hash })`));
+    await b.ev(`history.back = window.__back, true`);
+  },
+
   // TV view on a stick with 1 GB (most Fire TV Sticks): Add a channel is still offered, and says why
   // it can't when pressed, instead of opening the channel list. Nothing is tuned
   async tvlowmem(b, t) {

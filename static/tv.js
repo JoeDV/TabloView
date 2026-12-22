@@ -2502,7 +2502,10 @@ const player = {
       if (state.run) this.runFinished();
       this.message(state.run ? 'That was the last one on your Watch list' : 'Finished');
 
-      setTimeout(() => { if (this.open && location.hash === '#/play') history.back(); }, 3000);
+      // Back to the recording's page (exit closes it itself where stepping back doesn't, as in the
+      // TV app on a phone)
+      const id = this.s.id;
+      setTimeout(() => { if (this.open && this.s.id === id && location.hash === '#/play') this.exit(); }, 3000);
       return;
     }
     // The Watch list's next one, or the show's next episode, starts by itself in a few seconds (OK
