@@ -13,6 +13,15 @@ from .settings import load_settings, save_settings
 
 # Newest first. Keep in step with packaging/release-notes.txt and the Store listing's "What's new".
 NOTES: Dict[str, List[str]] = {
+    "1.5.6": [
+        "Play on this box, in the TV app's menu (version 1.5): antenna channels play on the TV box itself instead of being converted on the computer. It's off to start with, shows whether the box has what it needs, and if a channel won't play that way the computer converts it as before.",
+        "When this browser's time zone isn't the computer's, a note at the top says so. A device set to the wrong zone, or a VPN extension that changes it, can put every time in the guide and Scheduled hours off while the device's own clock looks right.",
+        "Help answers more questions: which Tablos work, whether you need a subscription, watching on a TV or Roku, the TV app's black screen, what the antenna percentage means, Plex and Jellyfin, watching away from home, and more.",
+        "A tuner your Tablo has just finished with now counts as free, so the Antenna helper's Check all channels no longer waits between channels, and \"not enough tuners\" doesn't appear when one is free. When every tuner is in use, TabloView now says someone's live TV will stop.",
+        "Fixed: in a computer's browser, TV view's menu could run off the bottom of the window, hiding PC view.",
+        "Fixed: at the end of a recording in the TV app on a phone, the player stayed on Finished instead of going back to the episode.",
+        "Fixed: TV view on older smart TVs (such as LG webOS 4) asked for the PIN again and showed missing symbols.",
+    ],
     "1.5.5": [
         "The Antenna helper is on the TV too: open it from TV view's menu to measure a channel, hear the tone rise as you turn the antenna, check every channel and save positions to compare, right where the antenna is.",
         "Start on, in TV view's menu, picks the page TabloView opens on, such as Live TV. Back from it leaves, as from Home.",
