@@ -1156,6 +1156,90 @@ export const SUITES = {
     await b.ev(`${spotsWas === null ? `localStorage.removeItem('tabloview.antennaSpots')` : `localStorage.setItem('tabloview.antennaSpots', ${JSON.stringify(spotsWas)})`}; true`);
   },
 
+  // TV view in the TV app with Play on this box (Michael's onn box): a stand-in for the app records
+  // what the page asks of it, and tuning is faked (no tuner taken). The switch with the box's decoders,
+  // the box playing an antenna channel behind a see-through page, its controls, the Guide's box, and
+  // going back to the PC's conversion when the box's player fails
+  async tvdirect(b, t) {
+    const fake = `window.TabloViewApp = { calls: [], setPlaying() {}, changeAddress() {}, version: () => '1.5',
+      directSupport: () => JSON.stringify({ mpeg2: true, ac3: false, ac3Out: true }),
+      playDirect(u) { this.calls.push(['play', u]); }, stopDirect() { this.calls.push(['stop']); },
+      directArea(x, y, w, h) { this.calls.push(['area', x, y, w, h]); } };`;
+    const { identifier } = await b.send('Page.addScriptToEvaluateOnNewDocument', { source: fake });
+    let was = null;
+    try {
+      await b.send('Page.navigate', { url: `${BASE}/tv#/live` });
+      await b.waitFor(`typeof direct !== 'undefined' && state.live`, 30000);
+      was = await b.ev(`localStorage.getItem('tv_direct')`);
+      const c = await b.ev(`(allChannels().find(x => x.kind === 'ota') || {}).channel_id || null`);
+      if (!c) return t.skip('TV: Play on this box', 'no antenna channels');
+      t.check('TV app: Play on this box is in the menu', await b.ev(`!$('#directNav').classList.contains('hidden')`));
+      await b.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 720, deviceScaleFactor: 1, mobile: false });
+      await sleep(300);
+      t.check('TV app: the menu still fits a 720p screen with it', await b.ev(`[...document.querySelectorAll('#rail .nav:not(.hidden)')].every(x => x.getBoundingClientRect().bottom <= innerHeight)`));
+      await b.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+      await b.ev(`localStorage.removeItem('tv_direct'); $('#directNav').click(); true`);
+      await b.waitFor(`!$('#dialog').classList.contains('hidden')`, 3000);
+      t.check('TV app: Play on this box says what the box can decode', await b.ev(`/Picture: this box has a decoder/.test($('#dialog').textContent) && /your TV or receiver takes it/.test($('#dialog').textContent) && /✓ Off/.test($('#dialog').textContent)`));
+      await b.ev(`[...document.querySelectorAll('#dialog [data-choice]')].find(x => x.textContent === 'On').click(); true`);
+      t.check('TV app: turned on, for this TV', await b.ev(`localStorage.getItem('tv_direct') === '1' && direct.on()`));
+      await b.ev(`(() => {
+        const f = window.fetch, reply = x => new Response(JSON.stringify(x), { status: 200, headers: { 'Content-Type': 'application/json' } });
+        window.__tunes = []; window.__stopped = [];
+        window.fetch = (url, o = {}) => {
+          const u = String(url);
+          if (u === '/api/live/tune') {
+            const body = JSON.parse(o.body); window.__tunes.push(body); const n = window.__tunes.length;
+            return Promise.resolve(reply(body.direct ? { session_id: 'd' + n, stream_url: '/api/hls/' + 'a'.repeat(32) + '/playlist.m3u8', direct: true, captions: false, viewer: 'v' + n }
+              : { session_id: 'c' + n, stream_url: '/api/transcoded/none/playlist.m3u8', captions: true, viewer: 'v' + n }));
+          }
+          if (u === '/api/live/tune_check') return Promise.resolve(reply({}));
+          if (u === '/api/live/stop') { window.__stopped.push(o.body || ''); return Promise.resolve(reply({ status: 'ok' })); }
+          return f(url, o);
+        };
+      })(); state.captions = false; TabloViewApp.calls = []; player.tune(${JSON.stringify(c)}); true`);
+      await b.waitFor(`TabloViewApp.calls.some(x => x[0] === 'play')`, 8000);
+      t.check('TV app: an antenna channel is asked for as played on the box', await b.ev(`__tunes[0].direct === true`));
+      t.check('TV app: the box plays the stream behind a see-through page', await b.ev(`TabloViewApp.calls.find(x => x[0] === 'play')[1] === location.origin + '/api/hls/' + 'a'.repeat(32) + '/playlist.m3u8'
+        && document.documentElement.classList.contains('direct') && player.directPlaying
+        && getComputedStyle($('#player')).backgroundColor === 'rgba(0, 0, 0, 0)' && getComputedStyle($('#video')).visibility === 'hidden'`));
+      await b.ev(`tvDirectEvent('playing', ''); true`);
+      t.check('TV app: once the box shows the picture, the player has started', await b.ev(`$('#player').classList.contains('started') && $('#osdMsg').classList.contains('hidden')`));
+      await b.ev(`player.showControls(); true`);
+      t.check('TV app: OK offers Guide and CC, but not pausing, going back or a second channel', await b.ev(`(() => { const v = player.controlList.map(x => x[0]); return v.includes('guide') && v.includes('cc') && !v.includes('pause') && !v.includes('live') && !v.includes('second'); })()`));
+      await b.ev(`player.hideControls(); player.togglePlay(); true`);
+      t.check('TV app: Pause says it isn\'t available', await b.ev(`/Pausing isn't available/.test($('#player .chan-banner').textContent)`));
+      await b.ev(`TabloViewApp.calls = []; guideBox.open(); true`);
+      await b.waitFor(`TabloViewApp.calls.some(x => x[0] === 'area')`, 8000);
+      t.check('TV app: the Guide over live TV puts the box\'s picture in its box', await b.ev(`(() => { const a = TabloViewApp.calls.filter(x => x[0] === 'area').pop(); return a[3] > 0.2 && a[3] < 0.5 && a[1] < 0.1; })()`));
+      await b.ev(`guideBox.close(); true`);
+      t.check('TV app: and full screen again after', await b.ev(`JSON.stringify(TabloViewApp.calls.filter(x => x[0] === 'area').pop()) === '["area",0,0,1,1]'`));
+      // The box's player fails: the PC converts the channel instead, and says so
+      await b.ev(`TabloViewApp.calls = []; tvDirectEvent('error', '1/-1004'); true`);
+      await b.waitFor(`__tunes.length === 2`, 8000);
+      await sleep(300);
+      t.check('TV app: a failure goes back to the PC\'s conversion', await b.ev(`__tunes[1].direct === false && TabloViewApp.calls.some(x => x[0] === 'stop') && __stopped.some(x => x.includes('"d1"'))
+        && !player.directPlaying && !document.documentElement.classList.contains('direct')`));
+      t.check('TV app: and says why, with how to turn it off', await b.ev(`/PC is converting it/.test($('#player .chan-banner').textContent) && /turn off Play on this box/.test($('#player .chan-banner').textContent)`));
+      await b.ev(`player.tune(${JSON.stringify(c)}); true`);
+      await b.waitFor(`__tunes.length === 3`, 8000);
+      t.check('TV app: that channel isn\'t tried on the box again', await b.ev(`__tunes[2].direct === false`));
+      // Captions on: the conversion, which carries them
+      await b.ev(`direct.failed.clear(); state.captions = true; player.tune(${JSON.stringify(c)}); true`);
+      await b.waitFor(`__tunes.length === 4`, 8000);
+      t.check('TV app: with captions on, the PC converts', await b.ev(`__tunes[3].direct === false`));
+      // Home on the remote while the box plays: the player closes and the tuner is freed
+      await b.ev(`state.captions = false; player.tune(${JSON.stringify(c)}); true`);
+      await b.waitFor(`__tunes.length === 5 && player.directPlaying`, 8000);
+      await b.ev(`tvDirectEvent('stopped', ''); true`);
+      await sleep(800);
+      t.check('TV app: Home while the box plays closes the player and frees the tuner', await b.ev(`!player.open && __stopped.some(x => x.includes('"d5"'))`));
+    } finally {
+      await b.ev(`${was === null ? `localStorage.removeItem('tv_direct')` : `localStorage.setItem('tv_direct', ${JSON.stringify(was)})`}; state.captions = localStorage.getItem('tablo_cc') === '1'; true`);
+      await b.send('Page.removeScriptToEvaluateOnNewDocument', { identifier });
+    }
+  },
+
   // TV view on a stick with 1 GB (most Fire TV Sticks): Add a channel is still offered, and says why
   // it can't when pressed, instead of opening the channel list. Nothing is tuned
   async tvlowmem(b, t) {

@@ -69,6 +69,7 @@ const ICONS = {
   monitor: '<rect width="20" height="14" x="2" y="3" rx="2"/><path d="M8 21h8M12 17v4"/>',
   phone: '<rect width="12" height="20" x="6" y="2" rx="2"/><path d="M11 18h2"/>',
   antenna: '<path d="M2 12 7 2M7 12l5-10M12 12l5-10M17 12l5-10M4.5 7h15M12 16v6"/><path d="M2 12h20"/>',
+  chip: '<rect x="5" y="5" width="14" height="14" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/>',
   flag: '<path d="M4 22V4c2-1.3 4-2 6-1.4S14 5 16 5s3-.5 4-1v11c-1 .5-2 1-4 1s-4-2.4-6-3-4 .1-6 1.4"/>',
 };
 const svg = name => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[name]}</svg>`;
@@ -1015,6 +1016,7 @@ const guideBox = {
     player.mini = true;
     document.body.classList.add('mini-guide');
     $('#player').classList.add('mini');
+    player.placeDirect();
     await showLive();
     if (!player.mini) return;  // closed while it loaded
     const row = [...document.querySelectorAll('#epg .g-row')].find(r => r.dataset.ch === player.s.id);
@@ -1028,6 +1030,7 @@ const guideBox = {
     player.mini = false;
     document.body.classList.remove('mini-guide');
     $('#player').classList.remove('mini');
+    player.placeDirect();
     if (document.activeElement) document.activeElement.blur();
     if (!player.open) return;
     // A TV that couldn't keep up with the picture in the box (Killah_G's onn box, 2026-12-04: the Guide
@@ -1762,7 +1765,11 @@ const player = {
     const lastCh = live && !dual.on && state.lastChannel && state.lastChannel.channel_id !== this.s.id
       ? [['lastch', `↩ ${chLabel(state.lastChannel)}`]] : [];
     const replayCc = !dual.on && !state.captions && this.s.captionsInVideo !== false ? [['replaycc', '◀◀ 10 s + CC']] : [];
-    this.controlList = dual.on
+    // Played by the box itself: no pausing or going back, and no second channel (CC on: the PC's conversion)
+    const boxLive = live && this.directPlaying && !dual.on;
+    this.controlList = boxLive
+      ? [['guide', 'Guide'], ...lastCh, ...record, cc, ['close', '✕ Close']]
+      : dual.on
       ? [['pause', paused ? '▶ Play' : '❚❚ Pause'], ['layout', `Layout: ${DUAL_LAYOUT_NAMES[dual.layout]}`], cc, ['close2', `✕ Close ${other ? other.name : 'the other'}`], ['close', '✕ Close both']]
       : live
       ? [['guide', 'Guide'], ['pause', paused ? '▶ Play' : '❚❚ Pause'], ['live', 'Back to live'], ...lastCh, ...replayCc, ...record, cc, ...shape, ...second, ['close', '✕ Close']]
@@ -1870,7 +1877,7 @@ const player = {
     this.placeCaptions();
     clearTimeout(this.idleTimer);
     this.idleTimer = setTimeout(() => {
-      if (!this.video().paused && !this.controls) { p.classList.add('idle'); this.placeCaptions(); }
+      if ((this.directPlaying || !this.video().paused) && !this.controls) { p.classList.add('idle'); this.placeCaptions(); }
     }, 4000);
   },
 
@@ -2217,12 +2224,16 @@ const player = {
     await this.stopById(previous);  // its tuner goes back to the Tablo before this one asks for one
     this.message(`Tuning ${c.name}…`);
     try {
-      const res = noteViewer(await api('/api/live/tune', { method: 'POST', body: JSON.stringify({ channel_id: channelId, transcode: true, kind: c.kind, captions: state.captions }) }));
+      // Play on this box: antenna channels by the box's own decoders, unless captions are on (the
+      // conversion carries them), two channels are on, or this channel wouldn't play that way
+      const boxPlays = c.kind === 'ota' && direct.on() && !dual.on && !state.captions && !direct.failed.has(channelId);
+      const res = noteViewer(await api('/api/live/tune', { method: 'POST', body: JSON.stringify({ channel_id: channelId, transcode: true, kind: c.kind, captions: state.captions, direct: boxPlays }) }));
       if (this.s !== s) return this.stopById(res.session_id);  // changed channel again meanwhile
       s.sessionId = res.session_id;
       s.captionsInVideo = res.captions !== false;
       s.url = res.stream_url;
-      this.attach(res.stream_url);
+      if (res.direct) this.attachDirect(res.stream_url);
+      else this.attach(res.stream_url);
       if (dual.on) dual.apply();
     } catch (err) {
       this.message(err.status === 409 || err.status === 503 ? `${err.message} Press Back to choose something else.` : `Couldn't tune ${c.name}: ${err.message}`);
@@ -2341,6 +2352,57 @@ const player = {
     this.tickTimer = setInterval(() => this.tick(), 500);
   },
 
+  // Play on this box: the TV app's own player shows the Tablo's stream behind this page, which goes
+  // see-through over it (the bar, the clock and the Guide still drawn here). No picture within
+  // DIRECT_WAIT, or the box's player failing: the PC converts this channel instead, as usual
+  attachDirect(url) {
+    this.teardown();
+    const s = this.s;
+    s.direct = true;
+    s.captionsInVideo = false;  // (CC on: tuned again, converted, with them)
+    this.directPlaying = true;
+    $('#player').classList.add('direct');
+    document.documentElement.classList.add('direct');
+    this.placeDirect();
+    APP.playDirect(new URL(url, location.href).href);
+    clearTimeout(this.directTimer);
+    this.directTimer = setTimeout(() => {
+      if (this.s === s && this.directPlaying && !s.directStarted) this.directFailed(`no picture after ${DIRECT_WAIT / 1000} s`);
+    }, DIRECT_WAIT);
+    clearInterval(this.tickTimer);
+    this.tickTimer = setInterval(() => this.tick(), 500);
+  },
+
+  // The box's picture where the player is: full screen, or the Guide's box
+  placeDirect() {
+    if (!this.directPlaying) return;
+    if (!this.mini) { APP.directArea(0, 0, 1, 1); return; }
+    const r = $('#player').getBoundingClientRect();
+    APP.directArea(r.left / innerWidth, r.top / innerHeight, r.width / innerWidth, r.height / innerHeight);
+  },
+
+  // News from the box's player (window.tvDirectEvent)
+  onDirect(what, detail) {
+    if (!this.directPlaying) return;
+    const s = this.s;
+    if (what === 'playing') { s.directStarted = true; clearTimeout(this.directTimer); this.message(''); $('#player').classList.add('started'); this.wake(); }
+    else if (what === 'buffering') { if (s.directStarted) this.message('Waiting for the picture…'); }
+    else if (what === 'resumed') { if (s.directStarted) this.message(''); }
+    else if (what === 'error') this.directFailed(`the box's player stopped (${detail})`);
+    else if (what === 'ended') this.directFailed('the stream ended');
+    else if (what === 'stopped') { this.teardown(); this.exit(); }  // Home on the remote: freed now
+  },
+
+  async directFailed(why) {
+    const s = this.s;
+    if (!this.directPlaying || s.kind !== 'live') return;
+    console.warn(`Play on this box: ${why}`);
+    direct.failed.add(s.id);  // (until the page is opened again)
+    this.teardown();
+    await this.tune(s.id);  // (its channel banner first, then this over it)
+    if (this.open && this.s.id === s.id) this.banner("This box couldn't play the channel itself, so the PC is converting it. If that keeps happening, turn off Play on this box in the menu.", 7000);
+  },
+
   position() {
     if (this.pendingSeek !== null && this.pendingSeek !== undefined) return this.pendingSeek;  // a jump about to start
     return Math.floor((this.s.offset || 0) + (this.video().currentTime || 0));
@@ -2366,7 +2428,7 @@ const player = {
       $('#osdNow').textContent = behind < 12 ? 'LIVE' : `−${fmt.clock(behind)}`;
       $('#osdEnd').textContent = '';
       $('#osdPlayed').style.width = w && w.end > w.start ? `${Math.min(100, ((v.currentTime - w.start) / (w.end - w.start)) * 100)}%` : '100%';
-      $('#osdHint').textContent = v.paused ? 'Paused' : '';
+      $('#osdHint').textContent = v.paused && !this.directPlaying ? 'Paused' : '';
     }
   },
 
@@ -2379,6 +2441,7 @@ const player = {
   },
 
   togglePlay() {
+    if (this.directPlaying && !dual.on) { this.banner("Pausing isn't available while this box plays the channel itself"); this.wake(); return; }
     const v = dual.on && dual.active === 'second' ? dual.video() : this.video();
     if (v.paused) v.play().catch(() => {}); else v.pause();
     this.wake();
@@ -2477,6 +2540,13 @@ const player = {
   teardown() {
     clearInterval(this.tickTimer);
     $('#player').classList.remove('started');
+    if (this.directPlaying) {
+      this.directPlaying = false;
+      clearTimeout(this.directTimer);
+      APP.stopDirect();
+      $('#player').classList.remove('direct');
+      document.documentElement.classList.remove('direct');
+    }
     const v = this.video();
     emptyTracks(v);  // (first, while the video still has its stream: see emptyTracks)
     if (this.hls) { this.hls.destroy(); this.hls = null; }
@@ -2858,6 +2928,37 @@ const AWAY_CLOSE_SECONDS = 30;
 // (window.tvBack), and keeps the TV awake while something plays
 const APP = window.TabloViewApp || null;
 
+// ---------------------------------------------------------------------------
+// Play on this box (the TV app, 1.5 and later): antenna channels played by the box's own decoders,
+// as the Tablo's own apps do, rather than converted on the PC: the picture and sound as broadcast,
+// and nothing for the PC to do. Off unless turned on (Menu → Play on this box), and only on this TV.
+// A channel the box can't play goes back to the PC's conversion by itself (player.directFailed)
+// ---------------------------------------------------------------------------
+const DIRECT_WAIT = 20000;
+const direct = {
+  failed: new Set(),  // channels that wouldn't play on the box, since the page was opened
+  available: () => !!(APP && typeof APP.playDirect === 'function' && typeof APP.directSupport === 'function'),
+  on() { return this.available() && stored('tv_direct', '0') === '1'; },
+  support() { try { return JSON.parse(APP.directSupport()) || {}; } catch { return {}; } },
+
+  async choose() {
+    const on = this.on(), sup = this.support();
+    const picture = sup.mpeg2 ? 'Picture: this box has a decoder for it.'
+      : "Picture: this box doesn't list a decoder for it, so it probably can't play antenna channels itself.";
+    const sound = sup.ac3 ? 'Sound: this box has a Dolby Digital decoder.'
+      : sup.ac3Out ? "Sound: this box has no Dolby Digital decoder, but your TV or receiver takes it, so it may still work."
+      : 'Sound: no Dolby Digital decoder was found, so there may be no sound.';
+    const pick = await choose('Play on this box',
+      "Antenna channels played by this box itself, as the Tablo's own apps do: the picture and sound as broadcast, with nothing for the PC to convert. If a channel won't play this way, the PC converts it as usual. With captions on, the PC converts as before, and pausing and two channels at once aren't available while the box plays a channel. If it doesn't work well on this box, turn it off here.",
+      [{ label: on ? '✓ On' : 'On', value: '1', primary: on }, { label: on ? 'Off' : '✓ Off', value: '0', primary: !on }],
+      `<div class="dialog-text">${esc(picture)}<br>${esc(sound)}</div>`);
+    if (!pick) return;
+    try { localStorage.setItem('tv_direct', pick); } catch { /* not kept */ }
+    this.failed.clear();
+  },
+};
+window.tvDirectEvent = (what, detail) => player.onDirect(what, detail);
+
 const BACK_KEYS = ['Escape', 'Backspace', 'BrowserBack', 'GoBack'];
 // Android's Back (4), browsers' Back (166), LG webOS (461), Samsung Tizen (10009)
 const isBack = e => BACK_KEYS.includes(e.key) || [4, 8, 27, 166, 461, 10009].includes(e.keyCode);
@@ -3024,6 +3125,7 @@ function onClick(e) {
   else if (act === 'alert') alertAiring(Number(el.dataset.i));
   else if (act === 'phone-remote') phoneDialog();
   else if (act === 'start-on') chooseStart();
+  else if (act === 'direct') direct.choose();
   else if (act === 'ant-measure') {
     const c = antenna.channels().find(x => x.channel_id === el.dataset.id);
     if (c && !antenna.scan) antenna.start(c);
@@ -3293,6 +3395,7 @@ function init() {
   reminders.check();
   setInterval(() => reminders.check(), 30000);
   api('/api/settings').then(s => { state.shapes = s.picture_shapes || {}; state.stopAfterSearch = s.stop_after_search !== false; }).catch(() => {});
+  if (direct.available()) $('#directNav').classList.remove('hidden');
   if (location.hash === '#/play') location.replace('#/');
   // Opening TabloView (not a reload of another page): the chosen start page, without a history step
   if ((location.hash || '#/') === '#/' && startScreen() !== '#/') history.replaceState(null, '', startScreen());

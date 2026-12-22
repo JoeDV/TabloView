@@ -318,3 +318,12 @@ body.mini-guide .epg { height: calc(100vh - 2vw - 16.875vw - 1.2vw - 4.4vw); }
 .q-clean, .ant-chans .side.q-clean { color: #4cc26b; } .q-minor, .ant-chans .side.q-minor { color: #d9c23a; }
 .q-breaking, .ant-chans .side.q-breaking { color: #e8a33d; } .q-losing, .q-no_signal, .ant-chans .side.q-losing, .ant-chans .side.q-no_signal { color: var(--rec); }
 .ant-big.q-starting, .ant-big.q-idle { color: var(--text); }
+
+/* Play on this box (the TV app): its own player draws the picture behind the page, which goes
+   see-through over it. The Guide over live TV: the page's colour everywhere but the picture's box */
+html.direct, html.direct body { background: transparent; }
+html.direct body:not(.mini-guide) .rail, html.direct body:not(.mini-guide) .screen, html.direct body:not(.mini-guide) .clock { visibility: hidden; }
+.player.direct, .player.direct video { background: transparent; }
+.player.direct video { visibility: hidden; }
+html.direct body.mini-guide::before { content: ''; position: fixed; left: 2.4vw; top: 2vw; width: 30vw; height: 16.875vw;
+  box-shadow: 0 0 0 200vmax var(--bg); pointer-events: none; }

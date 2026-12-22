@@ -163,5 +163,53 @@ class MeasureRouteTests(unittest.TestCase):
         self.assertIsNone(transcode_manager.get_session(sid))
 
 
+class DirectTuneTests(unittest.TestCase):
+    """The TV app's Play on this box: the Tablo's stream passed through untouched (no FFmpeg), as a
+    session the page's stop ends; streaming channels and away from home are converted as before."""
+
+    def setUp(self):
+        self.client = TestClient(app, base_url="http://127.0.0.1:7070", client=("127.0.0.1", 50000))
+
+    def _tune(self, body, away=False):
+        stream = mock.Mock(playlist_url="http://tablo:8887/stream/pl.m3u8", token="tok", expires=None, keepalive=None)
+        ended = []
+
+        async def fake_end(token):
+            ended.append(token)
+
+        with mock.patch.object(type(tablo_manager), "is_authenticated", new=mock.PropertyMock(return_value=True)), \
+             mock.patch.object(tablo_manager, "device", new=mock.Mock()), \
+             mock.patch.object(live.TabloClient, "__init__", return_value=None), \
+             mock.patch.object(live.TabloClient, "watch", return_value=stream), \
+             mock.patch.object(live, "away_from_home", return_value=away), \
+             mock.patch.object(transcode_manager, "probe_video_codec", new=mock.AsyncMock(return_value="h264")), \
+             mock.patch.object(transcode_manager, "start_browser_transcode", new=mock.AsyncMock(return_value="/api/transcoded/x/playlist.m3u8")) as conv, \
+             mock.patch.object(transcode_manager, "start_reception"), \
+             mock.patch.object(tablo_manager, "end_watch_session", new=fake_end):
+            r = self.client.post("/api/live/tune", json=body, headers=HDR)
+            self.assertEqual(r.status_code, 200)
+            res = r.json()
+            self.client.post("/api/live/stop", json={"session_id": res["session_id"], "viewer": res.get("viewer")}, headers=HDR)
+        return res, conv, ended
+
+    def test_antenna_channel_is_passed_through_and_stop_frees_the_tuner(self):
+        res, conv, ended = self._tune({"channel_id": "S123", "kind": "ota", "direct": True})
+        self.assertTrue(res["direct"])
+        self.assertEqual(res["stream_url"], f"/api/hls/{res['session_id']}/playlist.m3u8")
+        self.assertFalse(res["captions"])
+        self.assertTrue(res["viewer"])
+        conv.assert_not_called()
+        self.assertEqual(ended, ["tok"])
+        self.assertIsNone(transcode_manager.get_session(res["session_id"]))
+
+    def test_streaming_channels_and_away_from_home_are_converted(self):
+        for body, away in (({"channel_id": "F1", "kind": "fast", "direct": True}, False),
+                           ({"channel_id": "S123", "kind": "ota", "direct": True}, True),
+                           ({"channel_id": "S123", "kind": "ota"}, False)):
+            res, conv, _ = self._tune(body, away)
+            self.assertNotIn("direct", res, body)
+            conv.assert_called_once()
+
+
 if __name__ == "__main__":
     unittest.main()

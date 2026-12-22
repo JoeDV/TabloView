@@ -383,6 +383,9 @@ class TuneRequest(BaseModel):
     transcode: bool = True
     kind: Optional[str] = None  # 'ota' or 'fast', from the channel list
     captions: bool = False  # the player has captions on (see TranscodeManager._video_plan)
+    # The TV app playing antenna channels with the box's own decoders (its "Play on this box"):
+    # the Tablo's stream passed through untouched, no FFmpeg (at home only; away, it's converted)
+    direct: bool = False
 
 
 class StopRequest(BaseModel):
@@ -1015,7 +1018,8 @@ async def tune_live_channel(req: TuneRequest, request: Request):
     # otherwise a 2-tuner Tablo can briefly count both and refuse the new one
     await transcode_manager.wait_for_ended_sessions()
     away = away_from_home(lanauth.client_address(request))
-    if req.transcode:
+    direct = req.direct and req.kind != "fast" and not away
+    if req.transcode and not direct:
         shared = transcode_manager.find_live_session(channel_id, away=away, captions=req.captions)
         if shared:
             viewer = transcode_manager.add_viewer(shared)
@@ -1035,6 +1039,24 @@ async def tune_live_channel(req: TuneRequest, request: Request):
         if not stream or not stream.playlist_url:
             raise ValueError("No playlist URL returned by Tablo")
 
+        if direct:
+            # Through TabloView's pass-through (as for VLC): the Tablo's own HLS, MPEG-2 and AC-3 as
+            # broadcast. A session all the same, so the page's stop frees the tuner at once, its
+            # check-ins keep it, and the tuner panel knows it's TabloView's
+            sess = transcode_manager.create_session(stream.playlist_url)
+            sess.tablo_token = stream.token
+            sess.channel_id = channel_id
+            sess.encoder = "direct"
+            print(f"[LiveTV] {channel_id}: played directly by the TV app (no conversion)")
+            return {
+                "session_id": sess.session_id,
+                "stream_url": f"/api/hls/{sess.session_id}/playlist.m3u8",
+                "channel_id": channel_id,
+                "captions": False,
+                "direct": True,
+                "viewer": transcode_manager.add_viewer(sess),
+                "token": stream.token,
+            }
         if req.transcode:
             # Streaming channels usually arrive as H.264 already: pass the video through untouched
             # (sharper, less CPU). Antenna channels are MPEG-2 and always need converting.

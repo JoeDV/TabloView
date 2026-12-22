@@ -6,16 +6,26 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.content.DialogInterface;
+import android.media.AudioDeviceInfo;
+import android.media.AudioFormat;
+import android.media.AudioManager;
+import android.media.MediaCodecInfo;
+import android.media.MediaCodecList;
+import android.media.MediaPlayer;
 import android.net.ConnectivityManager;
 import android.net.LinkAddress;
 import android.net.LinkProperties;
 import android.net.Network;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.InputType;
+import android.view.Gravity;
 import android.view.KeyEvent;
+import android.view.View;
+import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
@@ -26,6 +36,8 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.VideoView;
 
 import java.io.InputStream;
 import java.net.HttpURLConnection;
@@ -73,6 +85,12 @@ public class MainActivity extends Activity {
     private int attempt;
     /** Checks since TabloView was lost: every few, look for the same computer at another address */
     private int lostChecks;
+    /** "Play on this box": Android's own player, behind the page (see the Bridge's playDirect) */
+    private FrameLayout root, videoBox;
+    private VideoView video;
+    /** Which playDirect is current: an older player's news is ignored */
+    private int directGen;
+    private boolean directOn;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -101,7 +119,19 @@ public class MainActivity extends Activity {
                 if (url != null && url.startsWith("http")) view.clearHistory();
             }
         });
-        setContentView(web);
+        // The page on top; under it, the box's own player, shown only while it plays (in a box of its
+        // own, so the Guide over live TV can make it smaller; the picture keeps its shape inside it)
+        root = new FrameLayout(this);
+        root.setBackgroundColor(Color.BLACK);
+        videoBox = new FrameLayout(this);
+        videoBox.setVisibility(View.GONE);
+        video = new VideoView(this);
+        video.setFocusable(false);
+        videoBox.addView(video, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT, Gravity.CENTER));
+        root.addView(videoBox, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        root.addView(web, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        setContentView(root);
         web.requestFocus();
 
         String address = prefs.getString("address", null);
@@ -113,6 +143,7 @@ public class MainActivity extends Activity {
      *  page through the network it's on; no answer: "Can't reach TabloView", which keeps checking.
      *  (Opening the page straight away left a black screen for minutes when nothing answered.) */
     private void open(final String address) {
+        stopDirect();
         lost = false;
         handler.removeCallbacks(watch);
         dismiss();
@@ -236,6 +267,7 @@ public class MainActivity extends Activity {
     }
 
     private void cantReach() {
+        stopDirect();
         connecting = false;
         attempt++;
         web.loadUrl("about:blank");
@@ -494,11 +526,132 @@ public class MainActivity extends Activity {
         public String version() {
             return BuildConfig.VERSION;
         }
+
+        /** What this box can play of the Tablo's antenna channels by itself (MPEG-2 video, Dolby
+         *  Digital sound), as JSON: {"mpeg2":…, "ac3":…, "ac3Out":…}. ac3Out: no decoder, but the
+         *  TV or receiver it's plugged into takes Dolby Digital as it is. */
+        @JavascriptInterface
+        public String directSupport() {
+            return "{\"mpeg2\":" + hasDecoder("video/mpeg2") + ",\"ac3\":" + hasDecoder("audio/ac3")
+                    + ",\"ac3Out\":" + dolbyOut() + "}";
+        }
+
+        /** Play this stream with the box's own player, full screen behind the page (which goes see-
+         *  through over it). The page hears how it goes through window.tvDirectEvent. */
+        @JavascriptInterface
+        public void playDirect(final String url) {
+            runOnUiThread(() -> startDirect(url));
+        }
+
+        @JavascriptInterface
+        public void stopDirect() {
+            runOnUiThread(MainActivity.this::stopDirect);
+        }
+
+        /** Where the picture goes, as parts of the screen (0 to 1); 0, 0, 1, 1 is full screen. */
+        @JavascriptInterface
+        public void directArea(final double x, final double y, final double w, final double h) {
+            runOnUiThread(() -> placeDirect(x, y, w, h));
+        }
+    }
+
+    // ---- Playing on this box ---------------------------------------------------------------------
+
+    static boolean hasDecoder(String mime) {
+        try {
+            for (MediaCodecInfo info : new MediaCodecList(MediaCodecList.REGULAR_CODECS).getCodecInfos()) {
+                if (info.isEncoder()) continue;
+                for (String type : info.getSupportedTypes()) if (type.equalsIgnoreCase(mime)) return true;
+            }
+        } catch (Exception ignored) {
+        }
+        return false;
+    }
+
+    /** The TV or receiver on HDMI takes Dolby Digital (Android 6 and later can tell). */
+    private boolean dolbyOut() {
+        if (Build.VERSION.SDK_INT < 23) return false;
+        try {
+            AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+            for (AudioDeviceInfo d : am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)) {
+                for (int enc : d.getEncodings()) if (enc == AudioFormat.ENCODING_AC3) return true;
+            }
+        } catch (Exception ignored) {
+        }
+        return false;
+    }
+
+    private void startDirect(String url) {
+        stopDirect();
+        final int gen = ++directGen;
+        directOn = true;
+        web.setBackgroundColor(Color.TRANSPARENT);
+        videoBox.setVisibility(View.VISIBLE);
+        video.setOnPreparedListener(mp -> {
+            if (gen != directGen) return;
+            tell("prepared", "");
+            video.start();
+        });
+        video.setOnInfoListener((mp, what, extra) -> {
+            if (gen != directGen) return false;
+            if (what == MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START) tell("playing", "");
+            else if (what == MediaPlayer.MEDIA_INFO_BUFFERING_START) tell("buffering", "");
+            else if (what == MediaPlayer.MEDIA_INFO_BUFFERING_END) tell("resumed", "");
+            return false;
+        });
+        // true: no "Can't play this video" box of Android's own; the page falls back instead
+        video.setOnErrorListener((mp, what, extra) -> {
+            if (gen == directGen) {
+                stopDirect();
+                tell("error", what + "/" + extra);
+            }
+            return true;
+        });
+        video.setOnCompletionListener(mp -> {
+            if (gen == directGen) tell("ended", "");
+        });
+        video.setVideoURI(Uri.parse(url));
+        web.requestFocus();
+    }
+
+    private void stopDirect() {
+        directGen++;
+        if (!directOn) return;
+        directOn = false;
+        try {
+            video.stopPlayback();
+        } catch (Exception ignored) {
+        }
+        videoBox.setVisibility(View.GONE);
+        web.setBackgroundColor(Color.BLACK);
+    }
+
+    private void placeDirect(double x, double y, double w, double h) {
+        int width = root.getWidth(), height = root.getHeight();
+        FrameLayout.LayoutParams lp;
+        if (w >= 0.999 && h >= 0.999 || width == 0) {
+            lp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+        } else {
+            lp = new FrameLayout.LayoutParams((int) Math.round(w * width), (int) Math.round(h * height), Gravity.TOP | Gravity.LEFT);
+            lp.leftMargin = (int) Math.round(x * width);
+            lp.topMargin = (int) Math.round(y * height);
+        }
+        videoBox.setLayoutParams(lp);
+    }
+
+    /** News for the page's player: prepared, playing, buffering, resumed, error, ended, stopped. */
+    private void tell(String what, String detail) {
+        web.evaluateJavascript("window.tvDirectEvent && tvDirectEvent('" + what + "','" + detail.replaceAll("[^0-9/-]", "") + "')", null);
     }
 
     @Override
     protected void onPause() {
         super.onPause();
+        // Home on the remote: the box's player stops (the page closes its player and frees the tuner)
+        if (directOn) {
+            stopDirect();
+            tell("stopped", "");
+        }
         handler.removeCallbacks(watch);
         web.onPause();
         CookieManager.getInstance().flush();
@@ -516,6 +669,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        stopDirect();
         handler.removeCallbacks(watch);
         lost = false;
         dismiss();
