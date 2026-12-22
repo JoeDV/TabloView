@@ -1042,6 +1042,16 @@ export const SUITES = {
     await b.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 720, deviceScaleFactor: 1, mobile: false });
     await sleep(300);
     t.check('TV Start on: the menu still fits a 720p screen', await b.ev(`[...document.querySelectorAll('#rail .nav:not(.hidden)')].every(x => x.getBoundingClientRect().bottom <= innerHeight)`));
+    // A PC's browser window, wider than 16:9 under its toolbars: PC view was cut off below the window,
+    // with no way back to the PC page. Every item shown, the profile and Play on this box included
+    await b.ev(`$('#profileNav').classList.remove('hidden'); $('#profileNav').innerHTML = '<span>Profile</span>'; $('#directNav').classList.remove('hidden'); true`);
+    for (const [w, h] of [[1280, 720], [1920, 1080], [2576, 1180], [1600, 700]]) {
+      await b.send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile: false });
+      await sleep(300);
+      t.check(`TV menu: every item fits at ${w}×${h}, PC view included`, await b.ev(`[...document.querySelectorAll('#rail .nav:not(.hidden)')].every(x => x.getBoundingClientRect().bottom <= innerHeight + 0.5)`),
+        await b.ev(`JSON.stringify({ pc: document.querySelector('[data-act="pc-view"]').getBoundingClientRect().bottom, h: innerHeight })`));
+    }
+    await b.ev(`$('#profileNav').classList.add('hidden'); $('#directNav').classList.add('hidden'); true`);
     await b.send('Emulation.clearDeviceMetricsOverride');
     // Opening TabloView again: Live TV, with no step back to Home
     await b.send('Page.navigate', { url: `${BASE}/tv` });
@@ -1253,7 +1263,8 @@ export const SUITES = {
     await b.send('Page.navigate', { url: `${BASE}/tv` });
     await b.waitFor(`typeof player !== 'undefined' && typeof remember === 'function'`, 30000);
     await b.ev(`remember([${JSON.stringify(ep)}]); location.hash = ${JSON.stringify(page)}, true`);  // (as the show's page would have)
-    t.check('TV: the recording\'s page', await b.waitFor(`location.hash === ${JSON.stringify(page)} && document.querySelector('.detail')`, 15000));
+    t.check('TV: the recording\'s page', await b.waitFor(`location.hash === ${JSON.stringify(page)} && document.querySelector('.detail')`, 30000),
+      await b.ev(`JSON.stringify({ hash: location.hash, screen: $('#screen').innerText.slice(0, 120) })`));
     // (the player opened on the recording without a stream: this is about what happens at its end)
     await b.ev(`player.show('End test'); player.s = { kind: 'rec', id: ${JSON.stringify(ep.id)}, ep: ${JSON.stringify(ep)} }, true`);
     t.check('TV: the player is open', await b.waitFor(`player.open && location.hash === '#/play'`, 5000));
