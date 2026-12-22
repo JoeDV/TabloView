@@ -144,6 +144,43 @@ export const SUITES = {
     t.check('No error shown', !(await b.ev(`[...document.querySelectorAll('.toast')].some(x => /couldn|object Object/i.test(x.textContent))`)));
   },
 
+  // A browser whose time zone isn't the PC's says so (a reader's guide was 2 hours off: Central PC,
+  // Pacific browser). The test browser runs on the PC, so with no override the zones match
+  async timezone(b, t) {
+    const info = await api('/api/system/info');
+    if (typeof info.pc_utc_offset !== 'number') return t.check('TabloView reports the PC\'s time zone', false, JSON.stringify(info).slice(0, 200));
+    // (no daylight saving in either, so the difference is the same all year)
+    const [zone, name] = info.pc_utc_offset === -600 ? ['Asia/Tokyo', 'Japan'] : ['Pacific/Honolulu', 'Hawaii'];
+    const zoneOffset = zone === 'Asia/Tokyo' ? 540 : -600;
+    const hours = Math.abs(zoneOffset - info.pc_utc_offset) / 60;
+    try {
+      await b.send('Emulation.setTimezoneOverride', { timezoneId: zone });
+      await b.open('#/');
+      await b.ev(`localStorage.removeItem('tz_dismissed'), true`);
+      await b.open('#/');
+      t.check('Another time zone: the banner shows', await b.waitFor(`!$('#tzBanner').classList.contains('hidden')`, 10000));
+      const text = await b.ev(`$('#tzBannerText').textContent`);
+      t.check('...naming this browser\'s zone, how far off, and the PC', text.includes(name) && text.includes(`${hours} hour`) && text.includes(zoneOffset > info.pc_utc_offset ? 'ahead of' : 'behind')
+        && (!info.pc_name || text.includes(info.pc_name)) && text.includes(info.pc_time_zone), text);
+      t.check('...with Why? going to Help\'s questions', await b.ev(`$('#tzBanner a').getAttribute('href') === '#/help?topic=help-faq'`));
+      await b.ev(`document.querySelector('[data-action="tz-dismiss"]').click(), true`);
+      t.check('× hides it', await b.ev(`$('#tzBanner').classList.contains('hidden')`));
+      await b.open('#/');
+      await sleep(1500);
+      t.check('...and it stays hidden for these zones', await b.ev(`$('#tzBanner').classList.contains('hidden')`));
+      await b.ev(`localStorage.removeItem('tz_dismissed'), true`);
+      await b.send('Emulation.setTimezoneOverride', { timezoneId: '' });
+      await b.open('#/');
+      await sleep(1500);
+      t.check('The PC\'s own time zone: no banner', await b.ev(`$('#tzBanner').classList.contains('hidden')`));
+      await b.open('#/help?topic=help-faq');
+      t.check('Help explains it', await b.waitFor(`/Times are off by an hour or more/.test(document.body.innerText)`, 10000));
+    } finally {
+      await b.send('Emulation.setTimezoneOverride', { timezoneId: '' });
+      await b.ev(`localStorage.removeItem('tz_dismissed'), true`).catch(() => {});
+    }
+  },
+
   async pages(b, t) {
     await b.open('#/');
     for (const [hash, ready, label] of [

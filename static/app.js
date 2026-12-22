@@ -454,6 +454,38 @@ function showSpaceBanner(s) {
   $('#spaceBannerText').textContent = `${fmt.size(s.free_gb)} free (${Math.round(s.percent_used)}% used).${tips ? ` Most space in watched recordings: ${tips}.` : ''}`;
 }
 
+// Times show in this browser's time zone. When it isn't the PC's, say so: a device set to the wrong
+// zone, or a VPN or privacy extension that changes the browser's, puts every time in the guide and
+// Scheduled hours off with the device's own clock still looking right. Away from home it's expected;
+// × hides it for this pair of zones
+function zoneName(date = new Date()) {
+  try {
+    const part = new Intl.DateTimeFormat('en-US', { timeZoneName: 'long' }).formatToParts(date).find(p => p.type === 'timeZoneName');
+    if (part && part.value) return part.value;
+  } catch { /* named by its offset below */ }
+  const m = -date.getTimezoneOffset();
+  return `UTC${m < 0 ? '−' : '+'}${Math.floor(Math.abs(m) / 60)}${Math.abs(m) % 60 ? `:${String(Math.abs(m) % 60).padStart(2, '0')}` : ''}`;
+}
+function timeZoneMismatch(info, date = new Date()) {
+  if (!info || typeof info.pc_utc_offset !== 'number') return null;
+  const here = -date.getTimezoneOffset();
+  if (here === info.pc_utc_offset) return null;
+  const hours = Math.abs(here - info.pc_utc_offset) / 60;
+  return { key: `${here}|${info.pc_utc_offset}`, here: zoneName(date), pc: info.pc_time_zone || '', pcName: info.pc_name || '',
+           ahead: here > info.pc_utc_offset, hours: Number.isInteger(hours) ? hours : Math.round(hours * 10) / 10 };
+}
+function showTimeZoneBanner(info) {
+  const m = timeZoneMismatch(info);
+  const banner = $('#tzBanner');
+  const show = !!m && store('tz_dismissed', '') !== m.key;
+  banner.classList.toggle('hidden', !show);
+  if (!show) return;
+  banner.dataset.key = m.key;
+  const pc = m.pcName ? `<b>${esc(m.pcName)}</b>, the computer running TabloView` : 'the computer running TabloView';
+  $('#tzBannerText').innerHTML = `Times here are in <b>${esc(m.here)}</b>, this browser’s time zone: ${m.hours} ${m.hours === 1 ? 'hour' : 'hours'} ${m.ahead ? 'ahead of' : 'behind'} ${pc}${m.pc ? ` (${esc(m.pc)})` : ''}. `
+    + 'Away from home, that’s expected. If not, check this device’s time zone, or a VPN or privacy extension in this browser.';
+}
+
 function setSyncState(syncing, lastSync) {
   state.isSyncing = syncing;
   if (lastSync !== undefined) state.lastSync = lastSync;
@@ -4153,7 +4185,7 @@ PAGES.help = async (r, token) => {
       <div class="list"><div class="loading-line"><span class="spinner"></span>Loading…</div></div></div>`);
     let html;
     try {
-      const res = await fetch('/static/help.html?v=53');
+      const res = await fetch('/static/help.html?v=54');
       if (!res.ok) throw new Error(res.status);
       html = await res.text();
     } catch (err) { if (!stale(token)) view().querySelector('.list').outerHTML = errorState(err); return; }
@@ -7078,6 +7110,10 @@ const ACTIONS = {
     $('#spaceBanner').classList.add('hidden');
   },
   'space-open': () => { location.hash = '#/settings?tab=storage'; },
+  'tz-dismiss': () => {
+    save('tz_dismissed', $('#tzBanner').dataset.key || '');
+    $('#tzBanner').classList.add('hidden');
+  },
   'guide-retry': async el => {
     el.disabled = true;
     try {
@@ -8204,6 +8240,7 @@ async function init() {
   setInterval(checkReminders, 30000);
   checkForUpdate();
   setInterval(() => checkForUpdate(), 6 * 3600 * 1000);
+  api('/api/system/info').then(showTimeZoneBanner).catch(() => {});
 }
 
 document.addEventListener('DOMContentLoaded', init);

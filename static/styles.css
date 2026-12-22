@@ -952,6 +952,9 @@ button.tuner-pill:hover { border-color: var(--border-strong); color: var(--text)
 .auth-banner .dim { font-weight: 400; color: var(--text-2); }
 .auth-banner .btn { margin-left: auto; }
 .auth-banner .btn + .btn { margin-left: 0; }
+/* (a long message: it shrinks beside the icon and buttons rather than wrapping under them) */
+#tzBannerText { flex: 1 1 400px; min-width: 0; font-weight: 400; color: var(--text-2); }
+#tzBannerText b { color: var(--warn); }
 .auth-banner.info { background: var(--accent-soft); border-bottom-color: rgba(91, 140, 255, 0.35); color: var(--accent); }
 .update-notice {
   display: flex; align-items: center; gap: 10px; margin: 6px 4px 0; padding: 9px 10px;

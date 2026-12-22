@@ -139,7 +139,18 @@ async def system_info(request: Request):
         "this_computer": lanauth.from_this_pc(request),
         # (Settings on other devices names it: "Change this on <PC>")
         "pc_name": socket.gethostname(),
+        # The PC's time zone right now: the page warns when the browser's differs (times show in the
+        # browser's, so a wrong zone there, or a VPN extension's, put every time hours off)
+        **pc_time_zone(),
     }
+
+
+def pc_time_zone(now: Optional[datetime] = None) -> dict:
+    """The PC's current UTC offset in minutes and its zone's name ("Central Standard Time")."""
+    local = now if now is not None and now.tzinfo is not None else (now or datetime.now()).astimezone()
+    offset = local.utcoffset()
+    return {"pc_utc_offset": round(offset.total_seconds() / 60) if offset is not None else None,
+            "pc_time_zone": local.tzname() or ""}
 
 
 @router.post("/system/stop")
