@@ -220,6 +220,23 @@ function setScreen(html, tab) {
   if (el && !dialogOpen()) focusEl(el);
 }
 
+// Back a page. Where stepping back doesn't change the page (the TV app on a phone; or an extra copy
+// of this page left behind when the player closed itself there), go to fallback instead
+function goBack(fallback) {
+  const h = location.hash;
+  history.back();
+  setTimeout(() => { if (location.hash === h) location.replace(fallback); }, 400);
+}
+
+// Where Back goes from this page when stepping back doesn't: a recording to its show, a show to the Library
+function parentOf(h) {
+  if (h.startsWith('#/ep/')) {
+    const e = state.eps.get(decodeURIComponent(h.slice(5)));
+    return e && e.show_id ? `#/show/${encodeURIComponent(e.show_id)}` : '#/library';
+  }
+  return h.startsWith('#/show/') ? '#/library' : startScreen();
+}
+
 function remember(eps) { for (const e of eps) state.eps.set(e.id, e); return eps; }
 
 function loading(tab) { setScreen('<div class="empty">Loading…</div>', tab); }
@@ -419,7 +436,7 @@ function renderShow(id) {
   if (!all.length && justDeleted) {
     // Its last recording was just deleted here: back where you came from (Home, the Library), not
     // an empty show page. (Opening a show with nothing in it still shows it.)
-    if (history.length > 1) history.back(); else location.replace('#/library');
+    if (history.length > 1) goBack('#/library'); else location.replace('#/library');
     return;
   }
   const seasons = [...new Set(all.map(seasonOf))].sort((a, b) => a - b);
@@ -651,7 +668,7 @@ async function episodeAction(act, id) {
       await api(`/api/episodes/${encodeURIComponent(id)}${how === 'everyone' ? '?everyone=true' : ''}`, { method: 'DELETE' });
       state.eps.delete(id);
       state.leaveIfEmpty = { id: e.show_id, at: Date.now() };  // (back on the show's page: left too if that was its last)
-      history.back();
+      goBack(e.show_id ? `#/show/${encodeURIComponent(e.show_id)}` : '#/library');
       return;
     }
   } catch (err) {
@@ -3066,9 +3083,9 @@ function onKey(e) {
   // (leaving; in the app, the app closes).
   if (!isBack(e)) return;
   const h = location.hash || '#/';
-  if (!TOP_SCREENS.includes(h) && h !== '#/recordings') { e.preventDefault(); history.back(); return; }
+  if (!TOP_SCREENS.includes(h) && h !== '#/recordings') { e.preventDefault(); goBack(parentOf(h)); return; }
   if (!inRail(cur)) { e.preventDefault(); focusRail(); return; }
-  if (h !== startScreen()) { e.preventDefault(); history.back(); }
+  if (h !== startScreen()) { e.preventDefault(); goBack(startScreen()); }
 }
 
 function onClick(e) {

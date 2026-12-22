@@ -1299,6 +1299,8 @@ export const SUITES = {
     const page = `#/ep/${encodeURIComponent(ep.id)}`;
     await b.send('Page.navigate', { url: `${BASE}/tv` });
     await b.waitFor(`typeof player !== 'undefined' && typeof remember === 'function'`, 30000);
+    // (Home loaded first: one still loading drew itself over the recording's page)
+    await b.waitFor(`$('#screen').innerText.trim() && !/Loading/.test($('#screen').innerText)`, 30000);
     await b.ev(`remember([${JSON.stringify(ep)}]); location.hash = ${JSON.stringify(page)}, true`);  // (as the show's page would have)
     t.check('TV: the recording\'s page', await b.waitFor(`location.hash === ${JSON.stringify(page)} && document.querySelector('.detail')`, 30000),
       await b.ev(`JSON.stringify({ hash: location.hash, screen: $('#screen').innerText.slice(0, 120) })`));
@@ -1309,7 +1311,21 @@ export const SUITES = {
     t.check('TV: it says Finished', await b.ev(`/Finished/.test(document.body.innerText)`));
     t.check('TV: ...and goes back to the recording\'s page even where Back does nothing', await b.waitFor(`!player.open && location.hash === ${JSON.stringify(page)}`, 6000),
       await b.ev(`JSON.stringify({ open: player.open, hash: location.hash })`));
-    await b.ev(`history.back = window.__back, true`);
+    // Back and Delete on a recording's page go back the same way: there too, to the show
+    const show = `#/show/${encodeURIComponent(ep.show_id)}`;
+    const back = `document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', keyCode: 27, bubbles: true }))`;
+    await b.ev(`${back}, true`);
+    t.check('TV: Back from a recording\'s page goes to its show even where Back does nothing', await b.waitFor(`location.hash === ${JSON.stringify(show)}`, 3000),
+      await b.ev(`location.hash`));
+    await b.ev(`location.hash = ${JSON.stringify(page)}, true`);
+    await b.waitFor(`location.hash === ${JSON.stringify(page)} && document.querySelector('.detail')`, 15000);
+    // (nothing is deleted: the request is stubbed)
+    await b.ev(`window.__api = api; api = async () => ({}); episodeAction('delete', ${JSON.stringify(ep.id)}), true`);
+    await b.waitFor(`!!dialogDone`, 3000);
+    await b.ev(`dialogDone(Array.from(document.querySelectorAll('#dialog [data-choice]')).findIndex(x => /Delete/.test(x.textContent))), true`);
+    t.check('TV: Delete goes to the show even where Back does nothing (the Google TV app sat on the page, 1.5.5)', await b.waitFor(`location.hash === ${JSON.stringify(show)}`, 3000),
+      await b.ev(`location.hash`));
+    await b.ev(`api = window.__api; history.back = window.__back, true`);
   },
 
   // TV view on a stick with 1 GB (most Fire TV Sticks): Add a channel is still offered, and says why
