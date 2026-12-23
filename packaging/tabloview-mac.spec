@@ -1,4 +1,4 @@
-# PyInstaller spec for the Mac app, TabloView.app (Apple Silicon). Built on GitHub's Macs by
+# PyInstaller spec for the Mac app, TabloView.app (Apple Silicon, or Intel with TABLOVIEW_ARCH=x86_64). Built on GitHub's Macs by
 # .github/workflows/mac.yml, which stages FFmpeg, the icon and the TV app in build/stage first.
 import os
 import re
@@ -33,7 +33,7 @@ exe = EXE(
     exclude_binaries=True,
     name='TabloView',
     console=False,
-    target_arch='arm64',
+    target_arch=os.environ.get('TABLOVIEW_ARCH', 'arm64'),
     upx=False,
 )
 

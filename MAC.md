@@ -2,9 +2,9 @@
 
 You need a **Tablo 4th Gen** on the same home network as your Mac, and your Tablo account.
 
-## The Mac app (Apple Silicon: M1 and later)
+## The Mac app
 
-1. From the [latest release](https://github.com/JoeDV/TabloView/releases/latest), download **TabloView-<version>-AppleSilicon.dmg**.
+1. From the [latest release](https://github.com/JoeDV/TabloView/releases/latest), download the .dmg for your Mac: **TabloView-<version>-AppleSilicon.dmg** for M1 and later, or **TabloView-<version>-Mac_Intel.dmg** for an Intel Mac (macOS 12 Monterey or later). Not sure which you have? Apple menu → **About This Mac**: it says **Chip: Apple M…** or **Processor: … Intel**.
 2. Open it and drag **TabloView** into **Applications**.
 3. Open TabloView from Applications. It isn't signed by Apple (that needs a paid Apple developer account), so the first time macOS says it can't check it for malware:
    - Click **Done** (or **OK**), then open **System Settings → Privacy & Security**, scroll down to the message about TabloView and click **Open Anyway**. Enter your Mac's password if asked, then click **Open Anyway** again.
@@ -22,9 +22,9 @@ TabloView opens in your browser. Sign in with your Tablo account; the first sync
 - **To remove it**, quit it, drag TabloView from Applications to the Trash, and delete the `~/Library/Application Support/TabloView` folder.
 - Already running TabloView from Terminal? Your sign-in and settings don't carry over by themselves: copy the `data` folder from your TabloView folder into `~/Library/Application Support/TabloView/` before opening the app the first time.
 
-## Running it from Terminal (Intel Macs)
+## Running it from Terminal
 
-An Intel Mac (or anyone who prefers it) can run TabloView from its source code, the **TabloView-<version>-mac.zip** download. It works on Apple Silicon too.
+Instead of the app, TabloView can run from its source code, the **TabloView-<version>-mac.zip** download, on any Mac. It's also the way for an Intel Mac older than macOS 12.
 
 ### One-time setup
 

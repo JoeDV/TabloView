@@ -21,7 +21,7 @@ To uninstall, use **Settings → Apps → Installed apps → TabloView**. The in
 
 ### Mac
 
-On a Mac with Apple Silicon (M1 and later), download **`TabloView-<version>-AppleSilicon.dmg`** from the [latest release](https://github.com/JoeDV/TabloView/releases/latest) and drag TabloView into Applications. It runs from the menu bar and comes with FFmpeg. An Intel Mac runs TabloView from its source code instead (**`TabloView-<version>-mac.zip`**). [MAC.md](MAC.md) covers both, including opening an app that isn't signed by Apple.
+On a Mac, download **`TabloView-<version>-AppleSilicon.dmg`** (M1 and later) or **`TabloView-<version>-Mac_Intel.dmg`** (Intel, macOS 12 or later) from the [latest release](https://github.com/JoeDV/TabloView/releases/latest) and drag TabloView into Applications. It runs from the menu bar and comes with FFmpeg. TabloView can also run from its source code (**`TabloView-<version>-mac.zip`**). [MAC.md](MAC.md) covers both, including opening an app that isn't signed by Apple.
 
 ### Linux and Docker
 

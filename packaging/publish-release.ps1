@@ -3,7 +3,7 @@
 # and the release notes. Run after build.ps1 and git push.
 # Releases on GitHub are immutable (nothing can be added once published), so it's made as a draft
 # first, the Mac app is built on GitHub's Macs (.github/workflows/mac.yml, about 5-10 minutes) and
-# attaches TabloView-<version>-AppleSilicon.dmg to the draft, and then the release is published.
+# attaches TabloView-<version>-AppleSilicon.dmg and -Mac_Intel.dmg to the draft, and then the release is published.
 # If the Mac build fails, the draft stays unpublished: run it again with -Resume, or -NoMac.
 #   powershell -ExecutionPolicy Bypass -File packaging\publish-release.ps1
 #   ... -Commit <sha>   release an earlier commit (default: the current one, which must be on GitHub)
@@ -48,7 +48,8 @@ $Notes
 **Downloads**
 - **Windows:** ``TabloView-Setup-$Version.exe``, or get it from the [Microsoft Store](https://apps.microsoft.com/detail/9NCWVSC7KX2N) (updates automatically). The installer isn't code-signed, so Windows may say "Windows protected your PC": click **More info**, then **Run anyway**.
 - **Mac (Apple Silicon, M1 and later):** ``TabloView-$Version-AppleSilicon.dmg``, the Mac app. It isn't signed by Apple, so macOS asks once before opening it: see [MAC.md](https://github.com/JoeDV/TabloView/blob/main/MAC.md)
-- **Mac (Intel):** ``TabloView-$Version-mac.zip``, run from Terminal, see [MAC.md](https://github.com/JoeDV/TabloView/blob/main/MAC.md#running-it-from-terminal-intel-macs)
+- **Mac (Intel, macOS 12 or later):** ``TabloView-$Version-Mac_Intel.dmg``, the same Mac app for Intel Macs. macOS asks once before opening it too
+- **Mac, from source:** ``TabloView-$Version-mac.zip``, run from Terminal, see [MAC.md](https://github.com/JoeDV/TabloView/blob/main/MAC.md#running-it-from-terminal)
 - **Linux:** ``TabloView-$Version-linux.tar.gz``, see [LINUX.md](https://github.com/JoeDV/TabloView/blob/main/LINUX.md)
 - **Google TV and Fire TV:** ``TabloView-TV.apk``, the TabloView app for your TV (TabloView keeps running on your PC, with network access on). Install it with the Downloader app from ``https://github.com/JoeDV/TabloView/releases/latest/download/TabloView-TV.apk``
 
@@ -56,7 +57,7 @@ TabloView is free. If it's useful to you, you can [buy me a coffee on Ko-fi](htt
 "@
 
 if ($NoMac) {
-  $Body = $Body -replace '(?m)^- \*\*Mac \(Apple Silicon.*\r?\n', ''
+  $Body = $Body -replace '(?m)^- \*\*Mac \((Apple Silicon|Intel).*\r?\n', ''
 }
 
 $draft = $null
@@ -89,7 +90,9 @@ if (-not $NoMac) {
   & $Gh run watch $run --exit-status --interval 20 | Out-Null
   if ($LASTEXITCODE -ne 0) { throw "The Mac app build failed (the draft is still there: -Resume to try again, or -Resume -NoMac)" }
   $assets = (& $Gh release view $Tag --json assets -q '.assets[].name')
-  if (-not ($assets -contains "TabloView-$Version-AppleSilicon.dmg")) { throw "The Mac app isn't on the draft (-Resume to try again)" }
+  foreach ($dmg in "TabloView-$Version-AppleSilicon.dmg", "TabloView-$Version-Mac_Intel.dmg") {
+    if (-not ($assets -contains $dmg)) { throw "$dmg isn't on the draft (-Resume to try again)" }
+  }
 }
 
 if ($NoMac) { & $Gh release edit $Tag --notes-file $NotesFile | Out-Null }

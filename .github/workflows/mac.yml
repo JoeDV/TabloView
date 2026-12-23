@@ -1,5 +1,6 @@
-# Builds the Mac app (TabloView.app for Apple Silicon, in a .dmg) on GitHub's Macs and attaches it to
-# a release. The repo's releases are immutable (nothing can be added once published), so
+# Builds the Mac app (TabloView.app, in a .dmg) on GitHub's Macs and attaches it to a release: one for
+# Apple Silicon (-AppleSilicon.dmg) and one for Intel Macs (-Mac_Intel.dmg), each built and tried on
+# that kind of Mac. The repo's releases are immutable (nothing can be added once published), so
 # packaging/publish-release.ps1 creates the release as a draft, starts this with its tag and commit,
 # waits, and only then publishes it. By hand: Actions → Mac app → Run workflow, with a draft's tag.
 # The app isn't signed with an Apple Developer ID, so macOS asks once before opening it (MAC.md).
@@ -16,19 +17,38 @@ on:
         required: true
 
 permissions:
-  contents: write  # to attach the .dmg to the release
+  contents: write  # to attach the .dmgs to the release
 
 jobs:
   build:
-    runs-on: macos-15  # Apple Silicon (macos-14 was retired)
+    strategy:
+      fail-fast: false  # (each attaches its own .dmg; the release waits for both)
+      matrix:
+        include:
+          # FFmpeg 9.1 from Martin Riedl's build server (static, x264 and VideoToolbox, teletext
+          # captions; both need macOS 12, as the app does), pinned by its checksum
+          - runner: macos-15  # Apple Silicon (macos-14 was retired)
+            arch: arm64
+            dmg: AppleSilicon
+            ffmpeg_url: https://ffmpeg.martin-riedl.de/download/macos/arm64/1795207104_9.1/ffmpeg.zip
+            ffmpeg_sha256: 1f66e9a690a7f1c9e60b012379f8869c11818d1797f45b21dbb2f2564ba61ae1
+          - runner: macos-15-intel
+            arch: x86_64
+            dmg: Mac_Intel
+            ffmpeg_url: https://ffmpeg.martin-riedl.de/download/macos/amd64/1795212433_9.1/ffmpeg.zip
+            ffmpeg_sha256: 35b3d82cccc2c1d644d49d15f5e57eb913a08ef68f798042c90eecec62c51f1e
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     env:
       TAG: ${{ inputs.tag }}
       GH_TOKEN: ${{ github.token }}
-      # FFmpeg 9.1 for Apple Silicon from Martin Riedl's build server (static, x264 and VideoToolbox,
-      # teletext captions), pinned by its checksum
-      FFMPEG_URL: https://ffmpeg.martin-riedl.de/download/macos/arm64/1795207104_9.1/ffmpeg.zip
-      FFMPEG_SHA256: 1f66e9a690a7f1c9e60b012379f8869c11818d1797f45b21dbb2f2564ba61ae1
+      FFMPEG_URL: ${{ matrix.ffmpeg_url }}
+      FFMPEG_SHA256: ${{ matrix.ffmpeg_sha256 }}
+      TABLOVIEW_ARCH: ${{ matrix.arch }}  # (packaging/tabloview-mac.spec)
+      DMG: ${{ matrix.dmg }}  # (the .dmg's name: TabloView-<version>-<this>.dmg)
+      # Anything compiled here runs on macOS 12 too, as Info.plist promises (Intel Macs stuck on
+      # older versions than the build Mac's)
+      MACOSX_DEPLOYMENT_TARGET: "12.0"
     steps:
       - uses: actions/checkout@v4
         with:
@@ -51,6 +71,7 @@ jobs:
           echo "$FFMPEG_SHA256  ffmpeg.zip" | shasum -a 256 -c -
           unzip -o ffmpeg.zip -d build/stage/ffmpeg
           chmod +x build/stage/ffmpeg/ffmpeg
+          file build/stage/ffmpeg/ffmpeg | grep -q "$TABLOVIEW_ARCH"
           build/stage/ffmpeg/ffmpeg -hide_banner -version | head -1
           build/stage/ffmpeg/ffmpeg -hide_banner -encoders | grep -E 'h264_videotoolbox|libx264'
           python -c "import sys; sys.path.insert(0, '.'); from app.icon import save_icns; save_icns('build/stage/tabloview.icns')"
@@ -67,6 +88,7 @@ jobs:
           codesign --force --deep --sign - dist/TabloView.app
           codesign --verify --deep --strict dist/TabloView.app
           /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' dist/TabloView.app/Contents/Info.plist
+          file dist/TabloView.app/Contents/MacOS/TabloView | grep -q "$TABLOVIEW_ARCH"
 
       - name: It starts, finds its FFmpeg, and answers
         run: |
@@ -85,14 +107,15 @@ jobs:
 
       - name: Make the .dmg and attach it to the release
         run: |
+          OUT="TabloView-$VERSION-$DMG.dmg"
           mkdir -p dmg
           cp -R dist/TabloView.app dmg/
           ln -s /Applications dmg/Applications
           # hdiutil on GitHub's Macs sometimes says "Resource busy": try again a few times
           for try in 1 2 3 4 5; do
-            hdiutil create -volname "TabloView $VERSION" -srcfolder dmg -ov -format UDZO "TabloView-$VERSION-AppleSilicon.dmg" && break
+            hdiutil create -volname "TabloView $VERSION" -srcfolder dmg -ov -format UDZO "$OUT" && break
             [ "$try" = 5 ] && exit 1
             sleep 10
           done
-          shasum -a 256 "TabloView-$VERSION-AppleSilicon.dmg"
-          gh release upload "$TAG" "TabloView-$VERSION-AppleSilicon.dmg" --repo "$GITHUB_REPOSITORY" --clobber
+          shasum -a 256 "$OUT"
+          gh release upload "$TAG" "$OUT" --repo "$GITHUB_REPOSITORY" --clobber
