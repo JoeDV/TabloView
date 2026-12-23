@@ -74,6 +74,7 @@ Open a new terminal, and every version you start uses that data. Exports then go
 
 ## If something goes wrong
 
+- *The Mac app asks for approval every time it opens* (most often when it was moved out of Downloads instead of dragged from the .dmg): quit it from its menu bar icon, open **Terminal**, paste `xattr -dr com.apple.quarantine /Applications/TabloView.app` and press Return. It opens without asking from then on.
 - *"TabloView needs Python 3.12 or newer"*: run `brew install python@3.12` and try again.
 - *"No module named uvicorn"*: the first-time setup didn't finish. Delete the `.venv` folder inside the TabloView folder (in Terminal: `rm -rf ~/TabloView/.venv`) and start TabloView again; it sets itself up from scratch. If it stops with *"Couldn't install TabloView's packages"*, the lines above that say why.
 - *SSL or CERTIFICATE_VERIFY_FAILED errors during setup* (Python from python.org rather than Homebrew): open Applications → Python 3.x, double-click **Install Certificates.command**, then start TabloView again.
