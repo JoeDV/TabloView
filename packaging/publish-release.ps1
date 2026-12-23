@@ -53,7 +53,7 @@ $Notes
 - **Linux:** ``TabloView-$Version-linux.tar.gz``, see [LINUX.md](https://github.com/JoeDV/TabloView/blob/main/LINUX.md)
 - **Google TV and Fire TV:** ``TabloView-TV.apk``, the TabloView app for your TV (TabloView keeps running on your PC, with network access on). Install it with the Downloader app from ``https://github.com/JoeDV/TabloView/releases/latest/download/TabloView-TV.apk``
 
-TabloView is free. If it's useful to you, you can [buy me a coffee on Ko-fi](https://ko-fi.com/joedelvecchio).
+TabloView is free. If it's useful to you, please consider a donation to my charity, [Cheers From Emily](https://cheersfromemily.org), which brings hope, joy and technology to children with cancer.
 "@
 
 if ($NoMac) {

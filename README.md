@@ -111,7 +111,7 @@ Store copies get updates from the Store; TabloView asks the Store whether one is
 
 ## Support
 
-TabloView is free. If it's useful to you, you can [buy me a coffee on Ko-fi](https://ko-fi.com/joedelvecchio).
+TabloView is free. If it's useful to you, please consider a donation to my charity, [Cheers From Emily](https://cheersfromemily.org), which brings hope, joy and technology to children with cancer.
 
 ## License and third-party software
 
