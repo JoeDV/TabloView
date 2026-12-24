@@ -18,7 +18,7 @@ from .config import (
     APP_NAME, APP_VERSION, BASE_DIR, RESOURCE_DIR, STATIC_DIR, TRANSCODE_DIR, DOWNLOADS_DIR, IMAGE_CACHE_DIR, HOST, PORT,
 )
 from . import autoexport, background, images, commercials, container, dropouts, encoders, export_pace, lanauth, netcheck, profiles, redact, streaming, whatsnew
-from . import winaccept
+from . import tablos, winaccept
 
 winaccept.install()  # Windows: a client dropping before it's accepted no longer stops TabloView answering
 from .settings import exports_dir, load_settings
@@ -197,6 +197,7 @@ def _host_allowed(host_header: str) -> bool:
 
 @app.middleware("http")
 async def request_guard(request: Request, call_next):
+    tablos.bind_request()  # this request, and what it starts, is for the Tablo in use now (app/tablos.py)
     export_pace.note_port(request.scope.get("server"))  # exports fetch through TabloView's own port
     profiles.note_request(request.headers.get("x-profile"))  # whose watching (app/profiles.py)
     if not _host_allowed(request.headers.get("host", "")):

@@ -36,7 +36,7 @@ class Tablo:
 class StreamingRecordingTests(unittest.TestCase):
     def run_with(self, tablo, coro):
         with mock.patch.object(tablo_manager, "request_local", new=tablo), \
-             mock.patch.object(tablo_manager, "device", mock.Mock(client_id="c")):
+             mock.patch.object(tablo_manager, "_device", mock.Mock(client_id="c")):
             return asyncio.run(coro)
 
     def test_streaming_recordings_are_asked_again_with_lh(self):

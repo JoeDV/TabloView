@@ -405,6 +405,24 @@ function confirmDialog({ title, text, confirm = 'Confirm', danger = false }) {
     </div>`);
 }
 
+// Another Tablo on the account: its own recordings, guide and the rest, kept by TabloView for each
+// (app/tablos.py), on every device at once. The page loads again to show them. False: not switched
+async function switchTablo(sid) {
+  const st = state.status || {};
+  const to = (st.devices || []).find(d => d.sid === sid);
+  if (!to || (st.active_device && st.active_device.sid === sid)) return false;
+  const ok = await confirmDialog({
+    title: `Switch to ${to.name}?`,
+    text: `TabloView shows ${to.name}'s recordings, guide and live TV, on every device using it. Anything playing now stops. Each Tablo keeps its own library, so switching back loses nothing.`,
+    confirm: 'Switch' });
+  if (!ok) return false;
+  try {
+    await api(`/api/auth/select/${encodeURIComponent(sid)}`, { method: 'POST' });
+  } catch (err) { toast(err.message, 'error'); return false; }
+  location.reload();
+  return true;
+}
+
 // ---------------------------------------------------------------------------
 // Status, storage, sync polling
 // ---------------------------------------------------------------------------
@@ -413,7 +431,13 @@ async function loadStatus() {
     state.status = await api('/api/auth/status');
     showAuthProblem(state.status.auth_problem);
     const dev = state.status.active_device;
-    $('#deviceName').textContent = dev ? dev.name : 'Not connected';
+    const name = $('#deviceName');
+    const several = !!dev && (state.status.devices || []).length > 1;
+    // With several Tablos on the account, the name switches between them
+    name.innerHTML = dev ? `${esc(dev.name)}${several ? icon('down', 12) : ''}` : 'Not connected';
+    name.classList.toggle('switchable', several);
+    if (several) { name.dataset.action = 'tablo-menu'; name.title = 'Switch to another Tablo'; } else { delete name.dataset.action; name.removeAttribute('title'); }
+    state.tabloSid = state.tabloSid || (dev && dev.sid);
     setSyncState(state.status.is_syncing, state.status.last_sync);
   } catch {
     $('#deviceName').textContent = 'Server unreachable';
@@ -503,6 +527,8 @@ function setSyncState(syncing, lastSync) {
 async function pollStatus() {
   try {
     const s = await api('/api/library/status');
+    // Another device switched to another Tablo: this page's lists are the old one's
+    if (state.tabloSid && s.tablo && s.tablo !== state.tabloSid) { location.reload(); return; }
     showAuthProblem(s.auth_problem);
     state.guidePartial = s.guide_incomplete;
     showGuideProgress(s.guide_progress);
@@ -4185,7 +4211,7 @@ PAGES.help = async (r, token) => {
       <div class="list"><div class="loading-line"><span class="spinner"></span>Loading…</div></div></div>`);
     let html;
     try {
-      const res = await fetch('/static/help.html?v=55');
+      const res = await fetch('/static/help.html?v=56');
       if (!res.ok) throw new Error(res.status);
       html = await res.text();
     } catch (err) { if (!stale(token)) view().querySelector('.list').outerHTML = errorState(err); return; }
@@ -4358,9 +4384,9 @@ PAGES.settings = async (r, token) => {
           <div class="set-device-name">${esc(dev.name)} <span class="set-pill ok">Connected</span></div>
           <div class="set-desc">${esc(st.email || '')}</div>
         </div>
-        <div class="set-control">${!here ? onPc(info) : `
-          ${(st.devices || []).length > 1 ? `<select class="select" data-change="select-device" title="Switch to another Tablo on this account">${st.devices.map(d => `<option value="${esc(d.sid)}" ${d.sid === dev.sid ? 'selected' : ''}>${esc(d.name)}</option>`).join('')}</select>` : ''}
-          <button class="btn btn-sm btn-ghost btn-danger-text" data-action="logout">Sign out</button>`}
+        <div class="set-control">
+          ${(st.devices || []).length > 1 ? `<select class="select" data-change="select-device" title="Switch to another Tablo on this account (each keeps its own library)">${st.devices.map(d => `<option value="${esc(d.sid)}" ${d.sid === dev.sid ? 'selected' : ''}>${esc(d.name)}</option>`).join('')}</select>` : ''}
+          ${!here ? onPc(info) : `<button class="btn btn-sm btn-ghost btn-danger-text" data-action="logout">Sign out</button>`}
         </div>
       </div>
       <dl class="set-kv">
@@ -7110,6 +7136,11 @@ const ACTIONS = {
     $('#spaceBanner').classList.add('hidden');
   },
   'space-open': () => { location.hash = '#/settings?tab=storage'; },
+  'tablo-menu': el => {
+    const st = state.status || {}, cur = (st.active_device || {}).sid;
+    openMenu(el, [{ heading: 'Switch Tablo' },
+      ...(st.devices || []).map(d => ({ label: d.name, icon: 'tv', checked: d.sid === cur, run: () => switchTablo(d.sid) }))]);
+  },
   'tz-dismiss': () => {
     save('tz_dismissed', $('#tzBanner').dataset.key || '');
     $('#tzBanner').classList.add('hidden');
@@ -7767,7 +7798,8 @@ const CHANGES = {
     } catch (err) { el.checked = !el.checked; toast(err.message, 'error'); }
   },
   'select-device': async el => {
-    try { await api(`/api/auth/select/${encodeURIComponent(el.value)}`, { method: 'POST' }); toast('Switched device. Syncing…', 'success'); await loadStatus(); state.shows = null; } catch (err) { toast(err.message, 'error'); }
+    const was = (state.status && state.status.active_device || {}).sid;
+    if (!await switchTablo(el.value)) el.value = was;
   },
 };
 

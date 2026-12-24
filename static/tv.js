@@ -575,6 +575,36 @@ async function loadProfiles() {
   await loadMyShows();
 }
 
+// Several Tablos on the account: the logo at the top of the menu shows which one, and OK there
+// switches (each keeps its own library: app/tablos.py), for every device at once
+const tablo = { sid: null, list: [] };
+
+async function loadTablos() {
+  let st;
+  try { st = await api('/api/auth/status'); } catch { return; }
+  tablo.list = st.devices || [];
+  const cur = st.active_device;
+  tablo.sid = tablo.sid || (cur && cur.sid);
+  const brand = $('#railBrand');
+  const several = !!cur && tablo.list.length > 1;
+  brand.classList.toggle('f', several);
+  if (several) brand.dataset.act = 'switch-tablo'; else delete brand.dataset.act;
+  brand.querySelector('span').textContent = several ? cur.name : 'TabloView';
+}
+
+async function switchTablo() {
+  const pick = await choose('Switch Tablo',
+    "TabloView shows the other Tablo's recordings, guide and live TV, on every device using it. Anything playing now stops. Each Tablo keeps its own library, so switching back loses nothing.",
+    [...tablo.list.map(d => ({ label: (d.sid === tablo.sid ? '✓ ' : '') + d.name, value: d.sid, primary: d.sid === tablo.sid })),
+      { label: 'Cancel', value: null }]);
+  if (!pick || pick === tablo.sid) return;
+  try {
+    await api(`/api/auth/select/${encodeURIComponent(pick)}`, { method: 'POST' });
+  } catch (err) { await choose("Couldn't switch", err.message, [{ label: 'OK', value: 1 }]); return; }
+  location.replace('#/');
+  location.reload();
+}
+
 async function switchProfile() {
   const p = await pickProfile(true);
   if (!p || (profiles.current && p.id === profiles.current.id)) return;
@@ -2994,8 +3024,11 @@ window.tvBack = () => {
   return true;
 };
 
+let lastKeyAt = 0;  // (a remote's OK on the menu's logo, rather than a tap)
+
 function onKey(e) {
   const k = e.key;
+  lastKeyAt = Date.now();
   $('#rail').classList.remove('hover');  // the keys took over from a mouse left on the menu
   // Typing the PIN: leave its keys alone, except moving off the box
   if (e.target.id === 'pinInput' && !['ArrowDown', 'ArrowUp', 'Enter'].includes(k)) return;
@@ -3097,9 +3130,11 @@ function onClick(e) {
   if (dual.on && !player.controls && e.target.closest('#video2')) { dual.hear('second'); return; }
   if (player.mini && e.target.closest('#player')) { guideBox.close(); return; }
   if (player.open && !player.mini && !player.controls && e.target.closest('#player')) { player.showControls(); return; }
-  // The logo opens or closes the menu with its names; a tap anywhere else closes it
+  // The logo opens or closes the menu with its names; a tap anywhere else closes it. With several
+  // Tablos it switches between them: from the remote (OK), or tapped once the menu is open
   const rail = $('#rail');
-  if (e.target.closest('.rail-brand')) { rail.classList.toggle('open'); return; }
+  const brand = e.target.closest('.rail-brand');
+  if (brand && !(brand.dataset.act && (Date.now() - lastKeyAt < 1500 || rail.classList.contains('open')))) { rail.classList.toggle('open'); return; }
   if (!e.target.closest('.rail .f')) rail.classList.remove('open');
   const el = e.target.closest('[data-go], [data-act], [data-choice]');
   if (!el) return;
@@ -3145,6 +3180,7 @@ function onClick(e) {
   else if (act === 'alert') alertAiring(Number(el.dataset.i));
   else if (act === 'phone-remote') phoneDialog();
   else if (act === 'start-on') chooseStart();
+  else if (act === 'switch-tablo') switchTablo();
   else if (act === 'direct') direct.choose();
   else if (act === 'ant-measure') {
     const c = antenna.channels().find(x => x.channel_id === el.dataset.id);
@@ -3402,8 +3438,11 @@ function init() {
   const checkVersion = async () => {
     if (player.open || document.hidden) return;
     try {
-      const v = (await api('/api/system/info')).version;
+      const info = await api('/api/system/info');
+      const v = info.version;
       if (version && v && v !== version && !player.open) location.reload();
+      // Another device switched Tablo: these pages are the old one's
+      if (tablo.sid && info.tablo && info.tablo !== tablo.sid && !player.open) { location.replace('#/'); location.reload(); }
       version = version || v;
     } catch { /* PC asleep or restarting: try again later */ }
   };
@@ -3421,6 +3460,7 @@ function init() {
   if ((location.hash || '#/') === '#/' && startScreen() !== '#/') history.replaceState(null, '', startScreen());
   // Who's watching first (with profiles), so every list is theirs
   loadProfiles().finally(() => { route(); phoneRemote.start(); });
+  loadTablos();
 }
 
 init();

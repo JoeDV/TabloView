@@ -55,7 +55,7 @@ class GuidePathValidationTests(unittest.TestCase):
             "/guide/series/123#frag",
             "",
         ]
-        with mock.patch.object(tablo_manager, "device", DEVICE), \
+        with mock.patch.object(tablo_manager, "_device", DEVICE), \
              mock.patch.object(tablo_manager, "request_local", new=mock.AsyncMock()) as req:
             for bad in bad_paths:
                 r1 = client.get("/api/guide/series", params={"path": bad})
@@ -153,7 +153,7 @@ class DlnaAndExportPaceTests(unittest.TestCase):
         fake_proc.stdout.read = spy_read
         client = TestClient(tuner.app, base_url="http://127.0.0.1:5004", client=("127.0.0.1", 50000))
 
-        with mock.patch.object(tablo_manager, "device", DEVICE), \
+        with mock.patch.object(tablo_manager, "_device", DEVICE), \
              mock.patch.object(tablo_manager, "get_airing_watch_url",
                                new=mock.AsyncMock(return_value={"playlist_url": "http://192.168.1.50/p.m3u8", "token": "tok-dlna"})), \
              mock.patch.object(tablo_manager, "end_watch_session", new=mock.AsyncMock()) as end_watch, \
@@ -187,7 +187,7 @@ class VlcSessionTokenTests(unittest.TestCase):
             "duration": 1800,
         })
         client = TestClient(app, base_url="http://127.0.0.1:7070", client=("127.0.0.1", 50000))
-        with mock.patch.object(tablo_manager, "device", DEVICE), \
+        with mock.patch.object(tablo_manager, "_device", DEVICE), \
              mock.patch.object(tablo_manager, "get_airing_watch_url",
                                new=mock.AsyncMock(return_value={"playlist_url": "http://192.168.1.50/ep.m3u8", "token": "tok-ep-vlc"})):
             r = client.get("/api/episodes/ep_vlc_1/playlist.m3u")
@@ -198,7 +198,7 @@ class VlcSessionTokenTests(unittest.TestCase):
     def test_live_vlc_m3u_creates_tracked_session(self):
         client = TestClient(app, base_url="http://127.0.0.1:7070", client=("127.0.0.1", 50000))
         fake_stream = SimpleNamespace(playlist_url="http://192.168.1.50/live.m3u8", token="tok-live-vlc")
-        with mock.patch.object(tablo_manager, "device", DEVICE), \
+        with mock.patch.object(tablo_manager, "_device", DEVICE), \
              mock.patch("app.routes.live.TabloClient") as tc_cls:
             tc_cls.return_value.watch.return_value = fake_stream
             r = client.get("/api/live/vlc/CH_6_1")

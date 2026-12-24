@@ -24,13 +24,14 @@ from collections import Counter
 from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional, Tuple
 
-from .config import DATA_DIR
+from . import tablos
 from .database import get_connection, get_guide_shows, get_scheduled_guide_shows
 
 PICKS = 12
 MIN_LEFT = 6
 FRESH_FOR = timedelta(days=7)
-CACHE_FILE = DATA_DIR / "recommendations.json"
+def _cache_file():
+    return tablos.data_dir() / "recommendations.json"  # (each Tablo's own: app/tablos.py)
 # Not shows to suggest, unless something recorded is one too
 NOT_SUGGESTED = {"news", "paid programming", "shopping", "religious", "public affairs", "consumer", "talk",
                  "children", "educational"}
@@ -210,15 +211,15 @@ def matched(picks: List[Dict[str, str]], candidates: List[Dict]) -> List[Dict[st
 
 def _load() -> Optional[Dict]:
     try:
-        return json.loads(CACHE_FILE.read_text(encoding="utf-8"))
+        return json.loads(_cache_file().read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
 
 
 def _save(data: Dict) -> None:
     try:
-        CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
-        CACHE_FILE.write_text(json.dumps(data), encoding="utf-8")
+        _cache_file().parent.mkdir(parents=True, exist_ok=True)
+        _cache_file().write_text(json.dumps(data), encoding="utf-8")
     except OSError as e:
         print(f"[For you] Couldn't keep the picks: {e}")
 

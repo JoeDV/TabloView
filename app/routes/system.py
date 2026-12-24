@@ -19,7 +19,7 @@ from pydantic import BaseModel, Field
 from ..config import APP_NAME, APP_VERSION, IS_PACKAGED, IS_STORE, FFMPEG_PATH, HOME_DIR, DOWNLOADS_DIR, real_home_dir
 from ..settings import load_settings, save_settings, exports_dir
 from ..updates import check_for_update
-from .. import background, backup, commercials, dropouts, encoders, lanauth, mdns, netcheck, notifications, presence, startup, whatsnew
+from .. import background, backup, commercials, dropouts, encoders, lanauth, mdns, netcheck, notifications, presence, startup, tablos, whatsnew
 from ..tablo_client import tablo_manager
 from ..sync_service import sync_service
 from ..database import get_sync_meta, get_export_jobs, delete_export_job, get_storage_by_show
@@ -122,6 +122,7 @@ async def system_info(request: Request):
     return {
         "app": APP_NAME,
         "version": APP_VERSION,
+        "tablo": tablos.active(),  # the Tablo in use (TV view reloads when it changes)
         "packaged": IS_PACKAGED,
         "store": IS_STORE,
         "mac_app": IS_PACKAGED and sys.platform == "darwin",
@@ -771,7 +772,8 @@ async def get_library_status():
         "commercials": commercials.summary(),
         "dropouts": dropouts.summary(),
         "total_shows": int(total_shows),
-        "total_episodes": int(total_episodes)
+        "total_episodes": int(total_episodes),
+        "tablo": tablos.active(),  # (open pages reload when another device switched Tablo)
     }
 
 

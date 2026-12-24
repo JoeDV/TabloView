@@ -2,7 +2,7 @@
 start the desktop app shows a Windows notification, and open TabloView pages (the PC's and the TV
 view) show it with a Watch button: they ask for due() every half minute.
 
-Kept in REMINDERS_FILE; a reminder is dropped once its show has ended.
+Kept in reminders.json (each Tablo its own); a reminder is dropped once its show has ended.
 """
 import asyncio
 import json
@@ -10,10 +10,14 @@ import threading
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
-from .config import DATA_DIR
+from . import tablos
 from . import notifications
 
-REMINDERS_FILE = DATA_DIR / "reminders.json"
+REMINDERS_FILE = None  # (tests: a file of their own)
+
+
+def _file():
+    return REMINDERS_FILE or tablos.data_dir() / "reminders.json"  # (each Tablo's own: app/tablos.py)
 CHECK_SECONDS = 30
 SHOWN_FOR_SECONDS = 300  # pages show a reminder for the first 5 minutes of the show
 MAX_REMINDERS = 200
@@ -27,17 +31,17 @@ def _parse(iso: str) -> datetime:
 
 def _load() -> List[Dict[str, Any]]:
     try:
-        data = json.loads(REMINDERS_FILE.read_text(encoding="utf-8"))
+        data = json.loads(_file().read_text(encoding="utf-8"))
         return data if isinstance(data, list) else []
     except (OSError, ValueError):
         return []
 
 
 def _save(items: List[Dict[str, Any]]) -> None:
-    REMINDERS_FILE.parent.mkdir(parents=True, exist_ok=True)
-    tmp = REMINDERS_FILE.with_suffix(".tmp")
+    _file().parent.mkdir(parents=True, exist_ok=True)
+    tmp = _file().with_suffix(".tmp")
     tmp.write_text(json.dumps(items, indent=1), encoding="utf-8")
-    tmp.replace(REMINDERS_FILE)
+    tmp.replace(_file())
 
 
 def _current(items: List[Dict[str, Any]], now: datetime) -> List[Dict[str, Any]]:

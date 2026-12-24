@@ -185,7 +185,7 @@ class RouteTests(unittest.TestCase):
         row = cloud_guide.airing(a, CHANNEL)
         db.save_guide_shows(cloud_guide.shows([(a, row)]))
         db.batch_upsert_guide_airings([row])
-        with mock.patch.object(guide_routes.tablo_manager, "device", new=object()), \
+        with mock.patch.object(guide_routes.tablo_manager, "_device", new=object()), \
                 mock.patch("app.routes.live.ota_map_cached", new=mock.AsyncMock(return_value={})):
             show = asyncio.run(guide_routes.get_guide_series_details(row["series_path"]))
             eps = asyncio.run(guide_routes.get_series_upcoming_episodes(row["series_path"]))

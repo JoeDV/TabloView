@@ -38,6 +38,9 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .rail:focus-within span, .rail.open span { opacity: 1; }
 /* Tapping the logo opens the menu with its names (a phone has no hover) */
 .rail-brand { cursor: pointer; }
+/* Several Tablos: the logo's row is a menu item, switching between them */
+.rail-brand.f { border-radius: 3vw; }
+.rail-brand.f:focus { transform: none; box-shadow: none; background: #fff; color: #000; }
 /* Opening on hover too, only where there's a real pointer (a mouse, a TV browser's cursor): on a
    phone a tap counts as a hover that stays until the next tap elsewhere, which kept it open.
    .hover is set by tv.js while the pointer really moves over it, and cleared by the remote's keys:

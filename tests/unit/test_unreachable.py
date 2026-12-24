@@ -28,7 +28,7 @@ class UnreachableTests(unittest.TestCase):
         device = mock.MagicMock(spec=TabloDevice)
         device.local_url = "http://tablo.test:8887"
         patches = [
-            mock.patch.object(tablo_manager, "device", device),
+            mock.patch.object(tablo_manager, "_device", device),
             mock.patch.object(tablo_manager, "_http", httpx.AsyncClient(transport=httpx.MockTransport(handler))),
             mock.patch("app.tablo_client.TabloAuth.make_device_auth", return_value=("auth", "date")),
         ]

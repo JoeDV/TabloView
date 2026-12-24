@@ -28,7 +28,7 @@ class InspectorPrivacyTests(unittest.TestCase):
     def run_inspector(self, cloud):
         client = TestClient(app, base_url="http://127.0.0.1:7070", client=("127.0.0.1", 50000))
         local = mock.AsyncMock(return_value=httpx.Response(200, json=[]))
-        with mock.patch.object(tablo_manager, "device", DEVICE), \
+        with mock.patch.object(tablo_manager, "_device", DEVICE), mock.patch.object(tablo_manager, "devices", [DEVICE]), \
              mock.patch.object(tablo_manager, "request_local", new=local), \
              mock.patch.object(tablo_manager._http, "get", new=cloud):
             return client.get("/api/debug/endpoints").text

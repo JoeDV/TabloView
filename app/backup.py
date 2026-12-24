@@ -7,6 +7,9 @@ Claude), signal health's history, and which recordings were exported automatical
 the new PC would export them all again). The browser's own preferences (player volume, captions,
 buffer...) come from the page that asks, and go back to the page that restores.
 
+With several Tablos on the account, what's kept per Tablo (Watch list, breaks, dropouts, history,
+reminders) is the Tablo in use's (app/tablos.py).
+
 Left out, so the file is safe to keep anywhere: the Tablo sign-in, the Plex sign-in, the Claude API
 key and the network PIN. They're set up again on the new PC. Also left out: things about the PC itself
 (its port, start with Windows, network access)."""

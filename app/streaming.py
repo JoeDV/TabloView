@@ -13,7 +13,7 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
 
-from . import redact
+from . import redact, tablos
 from .database import get_connection, get_sync_meta, save_cloud_art, set_sync_meta
 
 DAYS = 8  # today and the next 7; the cloud has little beyond that
@@ -164,6 +164,7 @@ def save(rows: List[tuple]) -> None:
         conn.commit()
 
 
+@tablos.keeps_its_tablo  # (finishes with its own Tablo if another is switched to meanwhile)
 async def refresh() -> int:
     """Load today and the next week from the cloud (one request per day). Returns airings saved."""
     from .tablo_client import tablo_manager
@@ -293,6 +294,12 @@ def shows() -> List[Dict[str, Any]]:
 
 _upcoming: Dict[str, Any] = {"at": 0.0, "ids": set()}
 UPCOMING_SECONDS = 60
+
+
+@tablos.on_switch
+def _forget_other_tablo() -> None:
+    _shows_cache.update(key=None, shows=[])
+    _upcoming.update(at=0.0, ids=set())
 
 
 async def scheduled_airing_ids(fresh: bool = False) -> set:

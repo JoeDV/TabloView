@@ -15,7 +15,7 @@ import httpx
 
 from .tablo_client import tablo_manager
 from .notifications import check_all
-from . import background, cleanup, rerecord, returning, signal_health, sports_overrun, tvmaze
+from . import background, cleanup, rerecord, returning, signal_health, sports_overrun, tablos, tvmaze
 from .database import (
     save_guide_shows,
     save_library,
@@ -179,6 +179,7 @@ class LibrarySyncService:
         # The last guide load stopped short: {"missing", "total", "retry_at"} (shown as a banner)
         self.guide_incomplete: Optional[Dict[str, Any]] = None
 
+    @tablos.keeps_its_tablo  # (a switch meanwhile: this one carries on with its own Tablo)
     async def sync_library(self, include_guide: bool = True) -> Dict[str, Any]:
         """Full synchronization of Tablo DVR library into SQLite cache.
         include_guide=False skips the follow-up guide sync (used by the periodic auto-sync)."""
@@ -368,6 +369,7 @@ class LibrarySyncService:
         finally:
             self.is_syncing = False
 
+    @tablos.keeps_its_tablo
     async def sync_guide(self) -> Dict[str, Any]:
         """Fetch and cache all OTA broadcast guide series, movies, and sports into SQLite.
         Only one guide sync runs at a time; overlapping triggers are skipped."""

@@ -234,8 +234,10 @@ class LanPinTests(unittest.TestCase):
         self.assertEqual(phone.post("/api/lan/login", json={"pin": "2468"}, headers=HDR).status_code, 200)
         with mock.patch("app.routes.auth.tablo_manager") as tm, mock.patch("app.routes.auth.get_sync_meta", return_value=None):
             tm.email, tm.device, tm.devices, tm.is_authenticated, tm.auth_problem = "me@example.com", None, [], True, None
-            for path in ("/api/auth/logout", "/api/auth/select/SID1"):
-                self.assertEqual(phone.post(path, headers=HDR).status_code, 403, path)
+            self.assertEqual(phone.post("/api/auth/logout", headers=HDR).status_code, 403)
+            # Switching between the account's Tablos is for any device with the PIN (only to one on it)
+            self.assertEqual(phone.post("/api/auth/select/SID1", headers=HDR).status_code, 404)
+            tm.select_device.assert_not_called()
             self.assertEqual(phone.post("/api/auth/login", json={"email": "x@example.com", "password": "12345678"}, headers=HDR).status_code, 403)
             tm.logout.assert_not_called()
             tm.login.assert_not_called()

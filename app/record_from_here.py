@@ -20,12 +20,16 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from . import encoders
-from .config import DATA_DIR, FFMPEG_PATH, TRANSCODE_DIR
+from . import encoders, tablos
+from .config import FFMPEG_PATH, TRANSCODE_DIR
 from .database import get_connection, get_export_job, recording_details
 
-JOBS_FILE = DATA_DIR / "record_from_here.json"
-PARTS_DIR = DATA_DIR / "record_from_here"
+def jobs_file():
+    return tablos.data_dir() / "record_from_here.json"  # (each Tablo's own: app/tablos.py)
+
+
+def parts_dir():
+    return tablos.data_dir() / "record_from_here"
 # Seconds added before the rewind point (the player's live edge is a little behind the playlist's)
 EXTRA_BEFORE = 6
 # After Record, the buffer keeps being copied this long, so the part overlaps the Tablo's recording
@@ -43,16 +47,16 @@ joining: Dict[str, Any] = {"id": None, "title": None}
 
 def _load() -> List[Dict[str, Any]]:
     try:
-        return json.loads(JOBS_FILE.read_text(encoding="utf-8"))
+        return json.loads(jobs_file().read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return []
 
 
 def _save(jobs: List[Dict[str, Any]]) -> None:
-    JOBS_FILE.parent.mkdir(parents=True, exist_ok=True)
-    tmp = JOBS_FILE.with_suffix(".tmp")
+    jobs_file().parent.mkdir(parents=True, exist_ok=True)
+    tmp = jobs_file().with_suffix(".tmp")
     tmp.write_text(json.dumps(jobs, indent=1), encoding="utf-8")
-    os.replace(tmp, JOBS_FILE)
+    os.replace(tmp, jobs_file())
 
 
 def _update(job_id: str, **changes: Any) -> None:
@@ -125,8 +129,8 @@ def keep(session_id: str, behind: float, airing: Dict[str, Any]) -> Dict[str, An
     if not pieces:
         raise ValueError("Nothing to keep yet")
     job_id = uuid.uuid4().hex[:10]
-    PARTS_DIR.mkdir(parents=True, exist_ok=True)
-    part = PARTS_DIR / f"{job_id}.ts"
+    parts_dir().mkdir(parents=True, exist_ok=True)
+    part = parts_dir() / f"{job_id}.ts"
     added = _append(session_dir, part, [p["name"] for p in pieces])
     if not added:
         raise ValueError("The live TV stream's pieces are gone")
@@ -158,7 +162,7 @@ def follow(job_id: str) -> None:
     except OSError:
         return  # the stream stopped: the part ends where Record was pressed
     newer = names[names.index(job["last_piece"]) + 1:] if job["last_piece"] in names else []
-    added = _append(session_dir, PARTS_DIR / job["part"], newer)
+    added = _append(session_dir, parts_dir() / job["part"], newer)
     if added:
         _update(job_id, last_piece=added[-1], seconds=job["seconds"] + len(added) * 3)
 
@@ -250,7 +254,7 @@ def join_cmd(before: Path, recording: Path, out: Path, info: Dict[str, Any], enc
 
 def join(job: Dict[str, Any], exported: Path) -> Path:
     """Join the kept part to the exported recording, replacing it (same name, same folder)."""
-    before = PARTS_DIR / job["part"]
+    before = parts_dir() / job["part"]
     out = exported.with_name(exported.stem + ".joining.mp4")
     enc = encoders.for_export(encoders.choose("auto"))
     info = probe(exported)
@@ -271,10 +275,11 @@ def join(job: Dict[str, Any], exported: Path) -> Path:
 
 
 def _done(job: Dict[str, Any], **changes: Any) -> None:
-    (PARTS_DIR / job["part"]).unlink(missing_ok=True)
+    (parts_dir() / job["part"]).unlink(missing_ok=True)
     _update(job["id"], **changes)
 
 
+@tablos.keeps_its_tablo  # (finishes with its own Tablo if another is switched to meanwhile)
 async def step(job: Dict[str, Any]) -> None:
     """Move one job along."""
     from .transcode import transcode_manager

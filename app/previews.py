@@ -17,10 +17,11 @@ from typing import List, Optional
 
 import httpx
 
-from .config import DATA_DIR
+from . import tablos
 
 MAGIC = b"\x89BIF\r\n\x1a\n"
-CACHE_DIR = DATA_DIR / "previews"
+def _cache_dir():
+    return tablos.data_dir() / "previews"  # (each Tablo's own: app/tablos.py)
 KEEP_DAYS = 30
 
 
@@ -37,7 +38,7 @@ def parse(data: bytes) -> List[List[float]]:
 
 def _paths(episode_id: str):
     safe = "".join(c for c in episode_id if c.isalnum() or c in "_-")
-    return CACHE_DIR / f"{safe}.bif", CACHE_DIR / f"{safe}.json"
+    return _cache_dir() / f"{safe}.bif", _cache_dir() / f"{safe}.json"
 
 
 def times(episode_id: str) -> Optional[List[float]]:
@@ -67,7 +68,7 @@ async def fetch(episode_id: str, bif_url: str, finished: bool) -> None:
     if finished and index.exists():
         return
     try:
-        CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        _cache_dir().mkdir(parents=True, exist_ok=True)
         async with httpx.AsyncClient(timeout=30) as client:
             r = await client.get(bif_url)
         if r.status_code != 200:
@@ -83,7 +84,7 @@ async def fetch(episode_id: str, bif_url: str, finished: bool) -> None:
 
 def _prune() -> None:
     cutoff = time.time() - KEEP_DAYS * 86400
-    for p in CACHE_DIR.glob("*"):
+    for p in _cache_dir().glob("*"):
         try:
             if p.stat().st_mtime < cutoff:
                 p.unlink()

@@ -144,6 +144,77 @@ export const SUITES = {
     t.check('No error shown', !(await b.ev(`[...document.querySelectorAll('.toast')].some(x => /couldn|object Object/i.test(x.textContent))`)));
   },
 
+  // Several Tablos on the account: the name under the logo (PC) and the menu's logo (TV) switch
+  // between them, each keeping its own library (app/tablos.py). The PC here has one Tablo: the page
+  // is told of a second, and the switch itself is caught in the page, never sent
+  async tabloswitch(b, t) {
+    const fake = `(() => {
+      const real = window.fetch.bind(window);
+      window.__switched = null;
+      window.fetch = async (url, opts) => {
+        const u = String(url);
+        if (u.includes('/api/auth/select/')) { window.__switched = decodeURIComponent(u.split('/api/auth/select/')[1]); sessionStorage.setItem('__switched', window.__switched); return new Response('{"success":true}', { headers: { 'Content-Type': 'application/json' } }); }
+        const r = await real(url, opts);
+        if (!u.includes('/api/auth/status')) return r;
+        const st = await r.clone().json();
+        if (st.active_device) st.devices = [st.active_device, { name: 'Test bedroom', sid: 'SID_TESTBEDROOM', local_url: 'http://192.0.2.9:8887' }];
+        return new Response(JSON.stringify(st), { headers: { 'Content-Type': 'application/json' } });
+      };
+    })(), true`;
+    // PC view, one Tablo: just its name
+    await b.send('Page.navigate', { url: `${BASE}/#/settings` });
+    await b.waitFor(`typeof loadStatus === 'function' && state.status && state.status.active_device`, 30000);
+    t.check('PC: with one Tablo, its name is just a name', await b.ev(`!$('#deviceName').classList.contains('switchable') && !$('#deviceName').dataset.action`));
+    await b.ev(`localStorage.setItem('tv_view', 'pc'); true`);
+    await b.ev(fake);
+    await b.ev(`loadStatus().then(() => route()), true`);
+    await b.waitFor(`$('#deviceName').classList.contains('switchable')`, 5000);
+    t.check('PC: with two, the name under the logo switches (with a ▾)', await b.ev(`!!$('#deviceName svg') && $('#deviceName').dataset.action === 'tablo-menu'`));
+    await b.ev(`$('#deviceName').click(), true`);
+    const menu = await b.ev(`JSON.stringify([...document.querySelectorAll('.menu .menu-item')].map(x => [x.textContent.trim(), !!x.querySelector('.check')]))`);
+    t.check('PC: its menu lists both, the one in use ticked', /Test bedroom",false/.test(menu) && /",true\]/.test(menu), menu);
+    await b.ev(`[...document.querySelectorAll('.menu .menu-item')].find(x => /Test bedroom/.test(x.textContent)).click(), true`);
+    await b.waitFor(`!!document.querySelector('.overlay .dialog')`, 3000);
+    t.check('PC: it asks first, saying every device switches and each keeps its library', await b.ev(`/Switch to Test bedroom/.test($('.overlay').innerText) && /every device/.test($('.overlay').innerText) && /loses nothing/.test($('.overlay').innerText)`));
+    await b.ev(`document.querySelector('.overlay [data-action="modal-cancel"]').click(), true`);
+    t.check('PC: Cancel switches nothing', await b.ev(`window.__switched === null && !document.querySelector('.overlay')`));
+    await b.waitFor(`!!document.querySelector('[data-change="select-device"]')`, 5000);
+    t.check('PC: Settings → Your Tablo lists both too', await b.ev(`document.querySelector('[data-change="select-device"]').options.length === 2`));
+    await b.ev(`$('#deviceName').click(); [...document.querySelectorAll('.menu .menu-item')].find(x => /Test bedroom/.test(x.textContent)).click(), true`);
+    await b.waitFor(`!!document.querySelector('.overlay [data-action="modal-ok"]')`, 3000);
+    await b.ev(`window.__reloaded = false; document.querySelector('.overlay [data-action="modal-ok"]').click(), true`);
+    // (it then loads the page again)
+    t.check('PC: Switch asks TabloView to switch to it', await b.waitFor(`sessionStorage.getItem('__switched') === 'SID_TESTBEDROOM'`, 5000),
+      await b.ev(`String(sessionStorage.getItem('__switched'))`));
+    await b.ev(`sessionStorage.removeItem('__switched'); true`);
+
+    // TV view, one Tablo: the logo is just the logo
+    await b.send('Page.navigate', { url: `${BASE}/tv` });
+    await b.waitFor(`typeof loadTablos === 'function' && document.querySelector('.nav.active')`, 30000);
+    await sleep(800);
+    t.check('TV: with one Tablo, the logo is not a menu item', await b.ev(`!$('#railBrand').classList.contains('f') && $('#railBrand').innerText.trim() === 'TabloView'`));
+    await b.ev(fake);
+    await b.ev(`loadTablos(), true`);
+    await b.waitFor(`$('#railBrand').classList.contains('f')`, 5000);
+    t.check('TV: with two, the logo is the first menu item, with the Tablo in use', await b.ev(`focusables().filter(inRail)[0] === $('#railBrand') && $('#railBrand').innerText.trim() === tablo.list[0].name`));
+    await b.ev(`focusEl($('#railBrand')); document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', keyCode: 13, bubbles: true })), true`);
+    await b.waitFor(`!!dialogDone`, 3000);
+    const choices = await b.ev(`JSON.stringify([...document.querySelectorAll('#dialog [data-choice]')].map(x => x.textContent))`);
+    t.check('TV: OK on it lists both Tablos, the one in use ticked, and Cancel', /"✓ /.test(choices) && /Test bedroom/.test(choices) && /Cancel/.test(choices), choices);
+    t.check('TV: it says every device switches and each keeps its library', await b.ev(`/every device/.test($('#dialog').innerText) && /loses nothing/.test($('#dialog').innerText)`));
+    await b.ev(`dialogDone([...document.querySelectorAll('#dialog [data-choice]')].findIndex(x => x.textContent === 'Cancel')), true`);
+    await sleep(200);
+    t.check('TV: Cancel switches nothing', await b.ev(`window.__switched === null && !sessionStorage.getItem('__switched')`));
+    await b.ev(`focusEl($('#railBrand')); document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', keyCode: 13, bubbles: true })), true`);
+    await b.waitFor(`!!dialogDone`, 3000);
+    await b.ev(`dialogDone([...document.querySelectorAll('#dialog [data-choice]')].findIndex(x => /Test bedroom/.test(x.textContent))), true`);
+    t.check('TV: picking the other asks TabloView to switch to it', await b.waitFor(`sessionStorage.getItem('__switched') === 'SID_TESTBEDROOM'`, 5000),
+      await b.ev(`String(sessionStorage.getItem('__switched'))`));
+    await b.ev(`sessionStorage.removeItem('__switched'); localStorage.setItem('tv_view', 'pc'); true`);
+    await b.send('Page.navigate', { url: `${BASE}/` });
+    await b.waitFor(`typeof loadStatus === 'function'`, 30000);
+  },
+
   // A browser whose time zone isn't the PC's says so (a reader's guide was 2 hours off: Central PC,
   // Pacific browser). The test browser runs on the PC, so with no override the zones match
   async timezone(b, t) {

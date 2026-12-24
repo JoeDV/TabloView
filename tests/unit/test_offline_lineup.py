@@ -105,7 +105,7 @@ class NoInternetTests(unittest.TestCase):
         live._cloud.update(offline=True, checked=time.time())
         client = TestClient(app, base_url="http://127.0.0.1:7070", client=("127.0.0.1", 50000))
         with mock.patch.object(type(live.tablo_manager), "is_authenticated", new_callable=mock.PropertyMock, return_value=True), \
-                mock.patch.object(live.tablo_manager, "device", mock.Mock()), \
+                mock.patch.object(live.tablo_manager, "_device", mock.Mock()), \
                 mock.patch.object(live.TabloClient, "watch") as watch:
             r = client.post("/api/live/tune", headers={"X-TabloView": "1"},
                             json={"channel_id": "S2_500_01", "transcode": True, "kind": "fast"})

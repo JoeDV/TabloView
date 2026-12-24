@@ -31,7 +31,7 @@ import threading
 import time
 from typing import Dict, List, Optional, Sequence, Tuple, Union
 
-from . import childproc
+from . import childproc, tablos
 from .config import DATA_DIR, FFMPEG_PATH, TRANSCODE_DIR
 from .database import get_connection, save_commercials, recording_details
 from .settings import load_settings, save_settings
@@ -619,6 +619,12 @@ _asked_done: Dict[str, object] = {"count": 0, "at": 0.0, "title": None}
 _summary_cache: Dict[str, object] = {"at": 0.0, "value": None}
 
 
+@tablos.on_switch
+def _forget_other_tablo() -> None:
+    _asked_done.update(count=0, at=0.0, title=None)
+    _summary_cache.update(at=0.0, value=None)
+
+
 def enabled_shows() -> List[str]:
     """The shows turned on one by one (all their unwatched recordings)."""
     return list(load_settings().get("commercial_shows") or [])
@@ -1171,13 +1177,14 @@ def _ffmpeg_error(log_path) -> str:
 # What the one pass measured, kept per recording (the test recordings' format, tests/data/ads): finding
 # the breaks again after a fix, or with Claude, takes a moment instead of reading the recording from
 # the Tablo again. About 1-2 MB per hour; kept FEATURES_KEEP_DAYS after the last use
-FEATURES_DIR = DATA_DIR / "ad_features"
+def _features_dir():
+    return tablos.data_dir() / "ad_features"  # (each Tablo's own: app/tablos.py)
 FEATURES_KEEP_DAYS = 90
 FEATURES_VERSION = 2  # bump when the pass measures differently (corner size...): older files are read again (2: the eye)
 
 
 def _features_path(episode_id: str):
-    return FEATURES_DIR / ("".join(c for c in episode_id if c.isalnum() or c in "_-") + ".json.gz")
+    return _features_dir() / ("".join(c for c in episode_id if c.isalnum() or c in "_-") + ".json.gz")
 
 
 def save_features(episode_id: str, hists: List[List[float]], corners: List[Tuple[bytes, ...]], blacks: List[float],
@@ -1200,11 +1207,11 @@ def save_features(episode_id: str, hists: List[List[float]], corners: List[Tuple
             "eye": base64.b64encode(bytes(round(v * 255) for v in eye)).decode() if eye else None,
             "rating": [list(r) for r in rating] if rating is not None else None}  # None: not looked for
     try:
-        FEATURES_DIR.mkdir(parents=True, exist_ok=True)
+        _features_dir().mkdir(parents=True, exist_ok=True)
         with gzip.open(_features_path(episode_id), "wt", encoding="utf-8") as f:
             json.dump(data, f)
         cutoff = time.time() - FEATURES_KEEP_DAYS * 86400
-        for p in FEATURES_DIR.glob("*.json.gz"):
+        for p in _features_dir().glob("*.json.gz"):
             if p.stat().st_mtime < cutoff:
                 p.unlink(missing_ok=True)
     except OSError as e:
@@ -1239,6 +1246,7 @@ def load_features(episode_id: str) -> Optional[Dict[str, object]]:
             "rating": data.get("rating")}  # None in files from before the rating box was looked for
 
 
+@tablos.keeps_its_tablo  # (finishes with its own Tablo if another is switched to meanwhile)
 async def analyze(ep: Dict[str, str]) -> Optional[str]:
     """Find the breaks in one recording and save them. Returns the status, or None if it was
     interrupted (something started playing) and should be tried again later."""

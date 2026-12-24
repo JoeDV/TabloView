@@ -17,7 +17,7 @@ import asyncio
 import shutil
 from typing import Dict, List
 
-from . import commercials
+from . import commercials, tablos
 from .database import get_auto_exports, get_commercials, get_episodes_by_show, get_export_job, save_auto_export
 from .settings import exports_dir, load_settings, save_settings
 
@@ -96,6 +96,7 @@ def _low_space() -> bool:
     return low
 
 
+@tablos.keeps_its_tablo  # (finishes with its own Tablo if another is switched to meanwhile)
 async def run_once() -> None:
     """Queue the next recording to export, if one is waiting and none is queued already."""
     from .tablo_client import tablo_manager

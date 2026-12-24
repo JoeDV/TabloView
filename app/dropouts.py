@@ -18,7 +18,7 @@ import threading
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
-from . import childproc
+from . import childproc, tablos
 from .commercials import LOW_PRIORITY, LOW_PRIORITY_POSIX, READ_RATE, _busy, _busy_with
 from .config import FFMPEG_PATH, TRANSCODE_DIR
 from .database import get_connection, recording_details
@@ -34,6 +34,11 @@ MIN_LENGTH = 1.5  # shorter blips aren't worth a mark
 
 status: Dict[str, Any] = {"current": None}
 _pending_cache: Dict[str, Any] = {"at": 0.0, "value": []}
+
+
+@tablos.on_switch
+def _forget_other_tablo() -> None:
+    _pending_cache.update(at=0.0, value=[])
 
 
 def enabled() -> bool:
@@ -158,6 +163,7 @@ def _decode(url: str, log_path, stop: threading.Event) -> str:
     return "done"
 
 
+@tablos.keeps_its_tablo  # (finishes with its own Tablo if another is switched to meanwhile)
 async def analyze(ep: Dict[str, Any]) -> Optional[str]:
     """Find the dropouts in one recording and save them; None if interrupted (something started playing)."""
     from .tablo_client import tablo_manager

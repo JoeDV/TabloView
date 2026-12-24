@@ -13,7 +13,7 @@ import httpx
 from tablo_api import TabloAuth, TabloClient
 from tablo_api.models import TabloDevice
 
-from . import background
+from . import background, tablos
 from .config import CONFIG_FILE, TABLO_EMAIL, TABLO_PASSWORD
 
 # Requests in flight to the Tablo at once. Its small web server stops accepting connections for a
@@ -25,7 +25,7 @@ BULK_CONCURRENCY = 2
 
 class TabloManager:
     def __init__(self):
-        self.device: Optional[TabloDevice] = None
+        self._device: Optional[TabloDevice] = None
         self.email: Optional[str] = None
         self.password: Optional[str] = None
         self.devices: List[TabloDevice] = []
@@ -57,6 +57,24 @@ class TabloManager:
         "device": "Your Tablo stopped accepting TabloView's access.",
         "cloud": "Your Tablo account sign-in has expired.",
     }
+
+    # The Tablo work talks to: the one it was bound to (app/tablos.py: a request, a sync or a
+    # background job started before a switch keeps going with its own Tablo), else the one in use
+    @property
+    def device(self) -> Optional[TabloDevice]:
+        bound = tablos.bound_to()
+        if self._device is not None and bound and bound != self._device.sid:
+            other = next((d for d in self.devices if d.sid == bound), None)
+            if other is not None:
+                return other
+        return self._device
+
+    @device.setter
+    def device(self, dev: Optional[TabloDevice]) -> None:
+        self._device = dev
+        if self is globals().get("tablo_manager"):  # (the app's own, not a test's)
+            sid = getattr(dev, "sid", None)
+            tablos.set_active(sid if isinstance(sid, str) else None)
 
     def note_auth(self, source: str, ok: bool):
         if ok:
@@ -123,7 +141,7 @@ class TabloManager:
         payload = {
             # Password is deliberately not persisted; device tokens are all that's needed
             "email": self.email,
-            "device": self.device.model_dump() if self.device else None,
+            "device": self._device.model_dump() if self._device else None,  # the one in use, not a bound one
             "devices": [d.model_dump() for d in self.devices],
             "updated_at": datetime.now(timezone.utc).isoformat()
         }
@@ -376,3 +394,5 @@ class TabloManager:
 
 
 tablo_manager = TabloManager()
+# (the Tablo saved at sign-in, loaded while it was being made: now the one in use, app/tablos.py)
+tablos.set_active(tablo_manager._device.sid if tablo_manager._device else None)

@@ -24,6 +24,8 @@ from urllib.parse import urljoin, urlsplit
 
 from fastapi.responses import Response
 
+from . import tablos
+
 FAST_RATE = 5.0  # nothing else playing: a 2-hour recording in about 25 minutes
 BUSY_RATE = 2.0  # something playing: leaves the Tablo room for it (unthrottled is about 6.5x)
 BURST_SECONDS = 20  # a short head start can go as fast as the Tablo sends
@@ -34,6 +36,7 @@ Piece = Tuple[str, float, Optional[Tuple[int, int]]]  # url, seconds of video, (
 local_port: Optional[int] = None  # TabloView's own port, learned from the requests it serves
 relays: Dict[str, "Relay"] = {}
 _tuners: Dict[str, Any] = {"at": 0.0, "busy": False}
+tablos.on_switch(lambda: _tuners.update(at=0.0, busy=False))  # (the other Tablo's tuners)
 
 
 def note_port(server: Optional[Tuple[str, int]]) -> None:

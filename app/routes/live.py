@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 from ..tablo_client import tablo_manager
 from ..transcode import transcode_manager
 from ..netcheck import away_from_home
-from .. import lanauth
+from .. import lanauth, tablos
 from ..fastjson import json_response
 from ..database import airing_on_now, get_live_airings_for_channels, get_epg_schedule, get_upcoming_recordings
 from ..schedule_check import live_tv_check
@@ -182,8 +182,8 @@ CLOUD_CHANNELS_RETRY = 60     # after a failed ask, the kept lineup is used this
 
 
 def _lineup_file():
-    from ..config import DATA_DIR
-    return DATA_DIR / "channel-lineup.json"
+    from .. import tablos
+    return tablos.data_dir() / "channel-lineup.json"  # (each Tablo's own)
 
 
 def _saved_lineup(sid: str, include_ott: bool) -> list:
@@ -398,6 +398,16 @@ _model_tuner_count: Dict[str, int] = {}
 
 _ota_map_cache: Dict[str, Any] = {"sid": None, "at": 0.0, "map": {}}
 OTA_MAP_SECONDS = 3600  # the channel list rarely changes (a channel scan); the tuner list is polled often
+
+
+@tablos.on_switch
+def _forget_other_tablo() -> None:
+    """Another Tablo was switched to: its channels, favourites and listings, not this one's."""
+    _cloud_grid_days.clear()
+    _cloud_channels.clear()
+    _favourites.update(at=0.0, ids=set())
+    _ota_map_cache.update(sid=None, at=0.0, map={})
+    _cloud.update(offline=False, checked=0.0)
 
 
 async def ota_map_cached() -> Dict[str, Dict[str, Any]]:

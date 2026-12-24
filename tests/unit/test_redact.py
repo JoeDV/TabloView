@@ -29,7 +29,7 @@ class RedactTests(unittest.TestCase):
     repeating a cloud address put the Lighthouse token there)."""
 
     def setUp(self):
-        for p in (mock.patch.object(tablo_manager, "device", DEVICE), mock.patch.object(tablo_manager, "devices", [DEVICE]),
+        for p in (mock.patch.object(tablo_manager, "_device", DEVICE), mock.patch.object(tablo_manager, "devices", [DEVICE]),
                   mock.patch.object(tablo_manager, "email", "someone@example.com")):
             p.start()
             self.addCleanup(p.stop)

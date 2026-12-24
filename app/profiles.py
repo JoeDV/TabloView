@@ -16,9 +16,11 @@ Recordings are still one set on the Tablo: a show records once, for everyone.
 """
 
 import contextvars
+import sqlite3
 from datetime import datetime, timezone
 from typing import Any, Dict, Iterable, List, Optional, Set
 
+from . import tablos
 from .database import get_connection, RESUME_MIN_SECONDS
 
 MAX_PROFILES = 6
@@ -91,16 +93,24 @@ def remove(profile_id: int) -> List[Dict[str, Any]]:
     if profiles and profiles[0]["id"] == profile_id:
         raise ValueError("The first profile can't be removed: its watching is your Tablo's own")
     with get_connection() as conn:
-        conn.execute("DELETE FROM profile_state WHERE profile_id = ?", (profile_id,))
-        conn.execute("DELETE FROM profile_hidden WHERE profile_id = ?", (profile_id,))
-        conn.execute("DELETE FROM profile_shows WHERE profile_id = ?", (profile_id,))
         conn.execute("DELETE FROM profiles WHERE id = ?", (profile_id,))
-        if conn.execute("SELECT COUNT(*) FROM profiles").fetchone()[0] == 1:
+        last = conn.execute("SELECT COUNT(*) FROM profiles").fetchone()[0] == 1
+        if last:
             # Only the main one left: no profiles. Its hidden recordings come back (Delete deletes again)
-            conn.execute("DELETE FROM profile_hidden")
-            conn.execute("DELETE FROM profile_shows")
             conn.execute("DELETE FROM profiles")
         conn.commit()
+    # What it watched, on every Tablo (each keeps its own: app/tablos.py)
+    for db in tablos.all_db_files():
+        try:
+            with sqlite3.connect(db, timeout=15) as c:
+                for table in ("profile_state", "profile_hidden", "profile_shows"):
+                    if last and table != "profile_state":
+                        c.execute(f"DELETE FROM {table}")
+                    else:
+                        c.execute(f"DELETE FROM {table} WHERE profile_id = ?", (profile_id,))
+                c.commit()
+        except sqlite3.Error as e:
+            print(f"[Profiles] Couldn't clear a removed profile's watching in {db.parent.name}: {e}")
     return all_profiles()
 
 

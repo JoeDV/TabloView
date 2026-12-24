@@ -32,7 +32,7 @@ class RecordFromHereTests(unittest.TestCase):
 
     def setUp(self):
         db.init_db()
-        rfh.JOBS_FILE.unlink(missing_ok=True)
+        rfh.jobs_file().unlink(missing_ok=True)
         self.session = "testlive01"
         self.dir = TRANSCODE_DIR / self.session
         self.dir.mkdir(parents=True, exist_ok=True)
@@ -47,7 +47,7 @@ class RecordFromHereTests(unittest.TestCase):
 
     def test_keeps_from_where_the_player_is_to_the_live_point(self):
         job = rfh.keep(self.session, 9, self.airing)  # 9 s back, plus 6 s to be safe: the last 5 pieces
-        part = (rfh.PARTS_DIR / job["part"]).read_bytes()
+        part = (rfh.parts_dir() / job["part"]).read_bytes()
         self.assertEqual(part, b"".join(bytes([i]) * 10 for i in range(10, 15)))
         self.assertEqual((job["seconds"], job["state"], job["last_piece"]), (15, "waiting", "00014.ts"))
 
@@ -57,7 +57,7 @@ class RecordFromHereTests(unittest.TestCase):
             f.write("#EXTINF:3.000000,\n00015.ts\n")
         (self.dir / "00015.ts").write_bytes(b"\x0f" * 10)
         rfh.follow(job["id"])
-        self.assertTrue((rfh.PARTS_DIR / job["part"]).read_bytes().endswith(b"\x0f" * 10))
+        self.assertTrue((rfh.parts_dir() / job["part"]).read_bytes().endswith(b"\x0f" * 10))
         self.assertEqual(rfh.jobs()[0]["last_piece"], "00015.ts")
 
     def test_a_stopped_stream_or_odd_session_is_refused(self):
@@ -82,7 +82,7 @@ class RecordFromHereTests(unittest.TestCase):
         with mock.patch.object(rfh, "find_recording", return_value=None):
             asyncio.run(rfh.step(job))
         self.assertEqual(rfh.jobs()[0]["state"], "expired")
-        self.assertFalse((rfh.PARTS_DIR / job["part"]).exists())
+        self.assertFalse((rfh.parts_dir() / job["part"]).exists())
 
 
 class JoinTests(unittest.TestCase):
@@ -91,8 +91,8 @@ class JoinTests(unittest.TestCase):
     def test_joins_into_one_file_at_the_recordings_size(self):
         tmp = Path(tempfile.mkdtemp(prefix="rfh-"))
         self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
-        rfh.PARTS_DIR.mkdir(parents=True, exist_ok=True)
-        before = rfh.PARTS_DIR / "jointest.ts"
+        rfh.parts_dir().mkdir(parents=True, exist_ok=True)
+        before = rfh.parts_dir() / "jointest.ts"
         self.addCleanup(before.unlink, missing_ok=True)
         make_clip(before, 3, "640x360", 30, 2)
         exported = tmp / "Show - 2026-12-08.mp4"

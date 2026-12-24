@@ -93,7 +93,7 @@ class ApiGuardTests(unittest.TestCase):
         self.assertEqual(self.client.post("/api/settings", json={"auto_sync_minutes": -5}, headers=HDR).status_code, 422)
 
     def test_signed_out_status(self):
-        with mock.patch.object(tablo_manager, "device", None):
+        with mock.patch.object(tablo_manager, "_device", None):
             s = self.client.get("/api/auth/status").json()
             self.assertFalse(s["authenticated"])
             self.assertIsNone(s["auth_problem"])

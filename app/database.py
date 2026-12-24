@@ -2,21 +2,50 @@
 
 import sqlite3
 import json
+import threading
 from datetime import datetime, timezone, timedelta
+from pathlib import Path
 from typing import Optional, List, Dict, Any
-from .config import DB_FILE
+from . import tablos
+
+_ready: set = set()  # databases whose tables are made (init_db), by path
+_ready_lock = threading.Lock()
 
 
-def get_connection() -> sqlite3.Connection:
-    conn = sqlite3.connect(DB_FILE, timeout=15)
+def _connect(path: Path) -> sqlite3.Connection:
+    conn = sqlite3.connect(path, timeout=15)
     conn.row_factory = sqlite3.Row
     # With the WAL journal (set in init_db) this is still safe against power loss, and much faster
     conn.execute("PRAGMA synchronous=NORMAL")
     return conn
 
 
-def init_db():
-    with get_connection() as conn:
+def get_connection() -> sqlite3.Connection:
+    """The database of the Tablo this work is for (app/tablos.py). Another Tablo's has the home
+    database attached for the profiles, which all Tablos share: it has no profiles table of its own,
+    so "profiles" in a query is the home one's."""
+    path = tablos.db_file()
+    if path not in _ready:
+        init_db(path)
+    conn = _connect(path)
+    if path != tablos.home_db():
+        if tablos.home_db() not in _ready:
+            init_db(tablos.home_db())
+        conn.execute("ATTACH DATABASE ? AS home", (str(tablos.home_db()),))
+    return conn
+
+
+def init_db(path: Optional[Path] = None):
+    """Make a Tablo's tables (default: the home one's), and add columns newer versions need."""
+    path = Path(path or tablos.home_db())
+    with _ready_lock:
+        _init(path)
+        _ready.add(path)
+
+
+def _init(path: Path):
+    home = path == tablos.home_db()
+    with _connect(path) as conn:
         cursor = conn.cursor()
         # Write-ahead log: pages keep reading while a sync writes (they waited 1-4 s for it before)
         cursor.execute("PRAGMA journal_mode=WAL")
@@ -201,8 +230,10 @@ def init_db():
         """)
 
         # Household profiles (app/profiles.py): the first one's watching is the Tablo's own; the others'
-        # watched marks and resume points are kept here, and each one's deleted recordings
-        cursor.execute("""
+        # watched marks and resume points are kept here, and each one's deleted recordings. The
+        # profiles themselves are the same for every Tablo: only in the home database
+        if home:
+            cursor.execute("""
             CREATE TABLE IF NOT EXISTS profiles (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 name TEXT NOT NULL,

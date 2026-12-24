@@ -34,7 +34,7 @@ from xml.sax.saxutils import escape
 from fastapi import Request
 from fastapi.responses import FileResponse, Response, StreamingResponse
 
-from . import tuner
+from . import tablos, tuner
 from .config import APP_VERSION, STATIC_DIR
 from .netcheck import _local_ip, away_from_home
 
@@ -55,6 +55,7 @@ FEATURES = "DLNA.ORG_OP=00;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=8D1000000000000000000000
 REC_FEATURES = "DLNA.ORG_OP=10;DLNA.ORG_CI=1;DLNA.ORG_FLAGS=01700000000000000000000000000000"
 
 _now: Dict[str, Any] = {"at": 0.0, "titles": {}}
+tablos.on_switch(lambda: _now.update(at=0.0, titles={}))  # (the other Tablo's listings)
 _ssdp: Dict[str, Any] = {"transport": None, "task": None, "error": None, "port": None}
 
 

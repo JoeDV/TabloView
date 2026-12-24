@@ -27,7 +27,7 @@ from xml.sax.saxutils import escape, quoteattr
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import PlainTextResponse, Response, StreamingResponse
 
-from . import background, childproc, encoders
+from . import background, childproc, encoders, tablos
 from .config import APP_VERSION, FFMPEG_PATH
 from .netcheck import away_from_home
 from .settings import load_settings, save_settings
@@ -41,6 +41,7 @@ NO_WINDOW = subprocess.CREATE_NO_WINDOW if hasattr(subprocess, "CREATE_NO_WINDOW
 
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 _cache: Dict[str, Any] = {"lineup": None, "lineup_at": 0.0, "guide": None, "guide_at": 0.0}
+tablos.on_switch(lambda: _cache.update(lineup=None, lineup_at=0.0, guide=None, guide_at=0.0))  # (the other Tablo's channels)
 streams: Dict[int, Dict[str, Any]] = {}  # what's being sent now, for Settings
 _server: Dict[str, Any] = {"server": None, "task": None, "error": None}
 

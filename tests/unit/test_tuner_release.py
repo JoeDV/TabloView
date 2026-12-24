@@ -110,7 +110,7 @@ class TuneRouteTests(unittest.TestCase):
     def _tune(self, busy, refused=None):
         refused = refused or requests.HTTPError("500 Server Error")
         with mock.patch.object(type(tablo_manager), "is_authenticated", new=mock.PropertyMock(return_value=True)), \
-             mock.patch.object(tablo_manager, "device", new=mock.Mock()), \
+             mock.patch.object(tablo_manager, "_device", new=mock.Mock()), \
              mock.patch.object(live.TabloClient, "__init__", return_value=None), \
              mock.patch.object(live.TabloClient, "watch", side_effect=refused), \
              mock.patch.object(live, "all_tuners_busy_message", new=mock.AsyncMock(return_value=busy)):
@@ -147,7 +147,7 @@ class MeasureRouteTests(unittest.TestCase):
             ended.append(token)
 
         with mock.patch.object(type(tablo_manager), "is_authenticated", new=mock.PropertyMock(return_value=True)), \
-             mock.patch.object(tablo_manager, "device", new=mock.Mock()), \
+             mock.patch.object(tablo_manager, "_device", new=mock.Mock()), \
              mock.patch.object(live.TabloClient, "__init__", return_value=None), \
              mock.patch.object(live.TabloClient, "watch", return_value=stream), \
              mock.patch.object(transcode_manager, "start_measure") as start_measure, \
@@ -178,7 +178,7 @@ class DirectTuneTests(unittest.TestCase):
             ended.append(token)
 
         with mock.patch.object(type(tablo_manager), "is_authenticated", new=mock.PropertyMock(return_value=True)), \
-             mock.patch.object(tablo_manager, "device", new=mock.Mock()), \
+             mock.patch.object(tablo_manager, "_device", new=mock.Mock()), \
              mock.patch.object(live.TabloClient, "__init__", return_value=None), \
              mock.patch.object(live.TabloClient, "watch", return_value=stream), \
              mock.patch.object(live, "away_from_home", return_value=away), \

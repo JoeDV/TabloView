@@ -51,7 +51,7 @@ class TunerSharingTests(unittest.TestCase):
     def test_second_viewer_reuses_active_live_session_without_retuning(self):
         sess = self._make_active_live("CH_6_1")
         client = TestClient(app, base_url="http://127.0.0.1:7070", client=("127.0.0.1", 50000))
-        with mock.patch.object(tablo_manager, "device", DEVICE), \
+        with mock.patch.object(tablo_manager, "_device", DEVICE), \
              mock.patch("app.routes.live.TabloClient") as tc_cls:
             r = client.post(
                 "/api/live/tune",
