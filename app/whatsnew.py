@@ -13,6 +13,12 @@ from .settings import load_settings, save_settings
 
 # Newest first. Keep in step with packaging/release-notes.txt and the Store listing's "What's new".
 NOTES: Dict[str, List[str]] = {
+    "1.5.7": [
+        "Two or more Tablos on one account each get their own library: recordings, guide, channels, commercial breaks, the Watch list, what each profile is watching and reminders stay with their Tablo. Settings and profiles are shared.",
+        "Switch Tablos from the Tablo's name under the logo on the computer, from the logo at the top of TV view's menu, or in Settings, on any device with the PIN. The other library shows at once, nothing is lost by switching back, and other devices follow along.",
+        "A Mac app for Intel Macs (macOS 12 or later): pick TabloView-1.5.7-Mac_Intel.dmg on the download page. Apple Silicon Macs keep the AppleSilicon one.",
+        "Fixed: in the TV app, Delete on a recording's page did nothing and Back stopped working. Delete now goes to the show, and Back goes up a page.",
+    ],
     "1.5.6": [
         "Play on this box, in the TV app's menu (version 1.5): antenna channels play on the TV box itself instead of being converted on the computer. It's off to start with, shows whether the box has what it needs, and if a channel won't play that way the computer converts it as before.",
         "When this browser's time zone isn't the computer's, a note at the top says so. A device set to the wrong zone, or a VPN extension that changes it, can put every time in the guide and Scheduled hours off while the device's own clock looks right.",
