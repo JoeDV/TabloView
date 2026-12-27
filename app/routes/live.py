@@ -400,13 +400,19 @@ _ota_map_cache: Dict[str, Any] = {"sid": None, "at": 0.0, "map": {}}
 OTA_MAP_SECONDS = 3600  # the channel list rarely changes (a channel scan); the tuner list is polled often
 
 
-@tablos.on_switch
-def _forget_other_tablo() -> None:
-    """Another Tablo was switched to: its channels, favourites and listings, not this one's."""
+def forget_channels() -> None:
+    """Read the channel lineup, the Tablo's channel list, favourites and the streaming listings
+    again on the next ask: after a channel scan (Refresh guide) they'd otherwise wait up to an hour."""
     _cloud_grid_days.clear()
     _cloud_channels.clear()
     _favourites.update(at=0.0, ids=set())
     _ota_map_cache.update(sid=None, at=0.0, map={})
+
+
+@tablos.on_switch
+def _forget_other_tablo() -> None:
+    """Another Tablo was switched to: its channels, favourites and listings, not this one's."""
+    forget_channels()
     _cloud.update(offline=False, checked=0.0)
 
 

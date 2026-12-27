@@ -57,6 +57,20 @@ class GuideRefreshTests(unittest.TestCase):
         self.assertEqual(tablo.checks, 1)  # no waiting
         sync.assert_awaited_once()
 
+    def test_it_reads_the_channel_list_again(self):
+        """After a channel scan, Refresh guide shows the new channels without waiting out the kept list."""
+        from app.routes import live
+        live._ota_map_cache.update(sid="SID_X", at=9e12, map={"ch1": {}})
+        live._cloud_channels["k"] = (9e12, ["old"])
+        live._cloud_grid_days["2026-12-26"] = {"at": 9e12}
+        live._favourites.update(at=9e12, ids={"ch1"})
+        self.run_refresh(Tablo())
+        self.assertEqual(live._ota_map_cache["map"], {})
+        self.assertEqual(live._ota_map_cache["at"], 0.0)
+        self.assertEqual(live._cloud_channels, {})
+        self.assertEqual(live._cloud_grid_days, {})
+        self.assertEqual(live._favourites["at"], 0.0)
+
 
 if __name__ == "__main__":
     unittest.main()

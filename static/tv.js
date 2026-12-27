@@ -76,6 +76,7 @@ const svg = name => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" 
 
 const state = {
   live: null,        // /api/live/epg
+  liveAt: 0,         // when it was read (loadLive reads it again after LIVE_FRESH_MS)
   liveTab: 'ota',    // Antenna or Streaming channels
   shapes: {},        // picture shapes per channel, chosen on the PC (Settings page player)
   stopAfterSearch: true,  // searching stops where you land (the PC's Settings → Playback)
@@ -755,11 +756,16 @@ function nowNext(c, now = Date.now()) {
   return { now: list[i], next: i >= 0 ? list[i + 1] : list.find(a => new Date(a.air_datetime).getTime() > now) };
 }
 
+// Read again after this, even with hours of listings left: channels found by a channel scan reach
+// a TV box that stays on the same page for days (the server keeps its own copy, so it's cheap)
+const LIVE_FRESH_MS = 15 * 60000;
+
 async function loadLive() {
   const end = state.live ? new Date(state.live.window_end).getTime() : 0;
-  if (end - Date.now() > 30 * 60000) return state.live;
+  if (end - Date.now() > 30 * 60000 && Date.now() - state.liveAt < LIVE_FRESH_MS) return state.live;
   // From half an hour back (the guide's own start) to the Guide view's last slot
   state.live = await api(`/api/live/epg?hours=${GUIDE_HOURS + 1}`);
+  state.liveAt = Date.now();
   return state.live;
 }
 

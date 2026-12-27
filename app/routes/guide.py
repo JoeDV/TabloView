@@ -25,7 +25,7 @@ from ..schedule_check import find_conflicts, find_alternatives
 from ..tablo_client import tablo_manager
 from .. import background, cloud_guide
 from ..sync_service import sync_service, extract_image_url
-from .live import pick_logo
+from .live import forget_channels, pick_logo
 
 router = APIRouter(prefix="/api/guide", tags=["guide"])
 
@@ -613,6 +613,7 @@ async def refresh_guide_from_tablo() -> None:
             # The Tablo didn't take the request: still read what it has
             print(f"[Guide] The Tablo didn't start a guide update ({resp.status_code}: {resp.text[:120]})")
         guide_refresh["stage"] = "syncing"
+        forget_channels()  # channels found by a scan show now, not when the kept list runs out
         await sync_service.sync_guide()
         guide_refresh["stage"] = "done"
     except Exception as e:

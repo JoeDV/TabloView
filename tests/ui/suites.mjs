@@ -1135,6 +1135,21 @@ export const SUITES = {
     await b.ev(`${was === null ? `localStorage.removeItem('tv_live_view')` : `localStorage.setItem('tv_live_view', ${JSON.stringify(was)})`}; true`);
   },
 
+  // TV view keeps hours of listings, but reads them again after 15 minutes: channels a scan found
+  // reached the PC and not a TV box sitting on the same page (the user's Google TV, 2026-12-26)
+  async tvlivefresh(b, t) {
+    await b.send('Page.navigate', { url: `${BASE}/tv#/live` });
+    await b.waitFor(`typeof state !== 'undefined' && state.live`, 30000);
+    await b.ev(`window.__epgReads = 0; const f = window.fetch; window.fetch = (u, ...a) => { if (String(u).includes('/api/live/epg')) window.__epgReads++; return f(u, ...a); }; true`);
+    await b.ev(`loadLive().then(() => window.__loaded1 = true); true`);
+    await b.waitFor(`window.__loaded1`, 10000);
+    t.check('TV: listings read a minute ago are kept', await b.ev(`window.__epgReads`) === 0);
+    await b.ev(`state.liveAt = Date.now() - 16 * 60000; loadLive().then(() => window.__loaded2 = true); true`);
+    await b.waitFor(`window.__loaded2`, 30000);
+    t.check('TV: listings older than 15 minutes are read again', await b.ev(`window.__epgReads`) === 1);
+    t.check('TV: and the new read is the one kept', await b.ev(`Date.now() - state.liveAt < 60000 && !!state.live.channels`));
+  },
+
   // TV view: Menu → Start on (Michael2: the app should open on the Guide). The chosen page opens
   // TabloView, Back from it leaves (as from Home), and Home is still a Back away from it
   async tvstart(b, t) {
