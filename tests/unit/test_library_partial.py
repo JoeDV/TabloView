@@ -1,3 +1,8 @@
+try:
+    from . import _test_env  # noqa: F401  (first: the tests below empty the library's tables)
+except ImportError:
+    import _test_env  # noqa: F401
+
 import asyncio
 import json
 import unittest

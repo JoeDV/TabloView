@@ -270,7 +270,10 @@ class LibrarySyncService:
                 ep_id = f"ep_{data.get('object_id', hashlib.md5(path.encode(), usedforsecurity=False).hexdigest()[:8])}"
                 season_num = ep.get("season_number") or 0
                 ep_num = ep.get("number") or ep.get("episode_number") or 0
-                ep_title = ep.get("title")
+                # A recorded game names the game in event ("Chiefs at Raiders"), as in the guide:
+                # without it every game was just "NFL Football" in the Library
+                event = data.get("event") or {}
+                ep_title = ep.get("title") or event.get("title")
                 if not ep_title:
                     if ep_num:
                         ep_title = f"Episode {ep_num}"
@@ -285,7 +288,7 @@ class LibrarySyncService:
                     "season_number": season_num,
                     "episode_number": ep_num,
                     "title": ep_title,
-                    "description": ep.get("description", "") or ad.get("description", ""),
+                    "description": ep.get("description", "") or event.get("description", "") or ad.get("description", ""),
                     "air_date": ad.get("datetime") or "",
                     "duration": duration,
                     "status": status,
