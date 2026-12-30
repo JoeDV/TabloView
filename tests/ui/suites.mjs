@@ -259,7 +259,7 @@ export const SUITES = {
       ['#/library', '#libGrid .media-card, #libGrid .empty', 'Library'],
       ['#/guide', '#guideGrid .media-card, #guideGrid .empty', 'Guide'],
       ['#/live', '.epg-cell, #epgScroll .empty', 'Live TV'],
-      ['#/scheduled', '.sched-row, #schedList .empty', 'Scheduled (series)'],
+      ['#/scheduled?view=series', '.sched-row, #schedList .empty', 'Scheduled (series)'],
       ['#/scheduled?view=upcoming', '.upcoming-row, #schedList .empty', 'Scheduled (upcoming)'],
       ['#/downloads', '#dlList .list, #dlList .empty', 'Downloads'],
       ['#/settings', '.set-card', 'Settings'],
@@ -392,6 +392,20 @@ export const SUITES = {
       await b.waitFor(`document.querySelector('.page-title')`); await sleep(2500);
       t.check('Home shows the conflict warning', await b.ev(`!!document.querySelector('.conflict-banner a[href*="upcoming"]')`));
     }
+    // Scheduled opens on the tab used last (Nilex: Upcoming recordings, not Series, every time)
+    const was = await b.ev(`localStorage.getItem('sched_view')`);
+    const opened = async () => {
+      await b.ev(`location.hash = '#/'`); await b.waitFor(`document.querySelector('.page-title')`);
+      await b.ev(`document.querySelector('[data-nav="scheduled"]').click(); true`);
+      await b.waitFor(`document.querySelector('.segmented.tabs a.active')`, 30000); await sleep(300);
+      return b.ev(`document.querySelector('.segmented.tabs a.active').textContent.replace(/\\d+/g, '').trim()`);
+    };
+    await b.go('#/scheduled?view=upcoming', `document.querySelector('.upcoming-row, #schedList .empty')`, 30000);
+    t.check('Scheduled opens on Upcoming recordings after using it', await opened() === 'Upcoming recordings');
+    await b.ev(`document.querySelector('.segmented.tabs a[href$="view=series"]').click(); true`);
+    await b.waitFor(`document.querySelector('.sched-row, #schedList .empty')`, 30000);
+    t.check('...and on Series after going back to it', await opened() === 'Series');
+    await b.ev(`${was === null ? `localStorage.removeItem('sched_view')` : `localStorage.setItem('sched_view', ${JSON.stringify(was)})`}; true`);
   },
 
   async playback(b, t) {

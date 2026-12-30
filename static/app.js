@@ -2844,7 +2844,10 @@ async function syncGuide() {
 PAGES.scheduled = async (r, token) => {
   if (multiProfile()) await loadMyShows();  // who set each series to record (shown on its row)
   const S = state.scheduled;
-  const upcomingView = r.query.get('view') === 'upcoming';
+  // Opens on the tab used last (Nilex checks Upcoming recordings more than Series)
+  const asked = r.query.get('view');
+  if (asked === 'upcoming' || asked === 'series') save('sched_view', asked);
+  const upcomingView = (asked || store('sched_view', 'series')) === 'upcoming';
   const tab = (href, label, active, id) => `<a href="${href}" class="${active ? 'active' : ''}" style="display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 12px;border-radius:7px;font-weight:500;font-size:13px">${label}<span class="count" id="${id}"></span></a>`;
   paint(`<div class="page">
     <div class="page-head">
@@ -2855,7 +2858,7 @@ PAGES.scheduled = async (r, token) => {
       </div>
     </div>
     <div class="toolbar">
-      <div class="segmented tabs">${tab('#/scheduled', 'Series', !upcomingView, 'tabSeriesCount')}${tab('#/scheduled?view=upcoming', 'Upcoming recordings', upcomingView, 'tabUpcomingCount')}</div>
+      <div class="segmented tabs">${tab('#/scheduled?view=series', 'Series', !upcomingView, 'tabSeriesCount')}${tab('#/scheduled?view=upcoming', 'Upcoming recordings', upcomingView, 'tabUpcomingCount')}</div>
       ${upcomingView ? '' : `<div class="input-search">${icon('search', 15)}<input class="input" data-input="scheduled-q" placeholder="Filter scheduled series" value="${esc(S.q)}"></div>
       <div class="segmented" id="schedFilters"></div>`}
     </div>
