@@ -178,7 +178,7 @@ class RouteTests(unittest.TestCase):
             with self.assertRaises(HTTPException) as e:
                 guide_routes._guide_path(path)
             self.assertEqual(e.exception.status_code, 409)
-            self.assertIn("Tablo app", e.exception.detail)
+            self.assertIn("guide subscription", e.exception.detail)
 
     def test_a_shows_page_comes_from_the_saved_listings(self):
         a = episode()
@@ -192,7 +192,7 @@ class RouteTests(unittest.TestCase):
         self.assertEqual(show["title"], "Judge Judy")
         self.assertEqual(eps["count"], 1)
         self.assertFalse(eps["episodes"][0]["is_scheduled"])
-        self.assertIn("Tablo app", eps["cant_record"])
+        self.assertIn("guide subscription", eps["cant_record"])
 
 
 if __name__ == "__main__":

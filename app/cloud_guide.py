@@ -22,9 +22,10 @@ from .tablo_client import tablo_manager
 
 PREFIX = "/cloud/"
 DAYS = 14  # the grid has listings this far ahead (2026-12-19: 66 airings on day 14, none on day 15)
+# Not "set it in Tablo's app": whether that app can record on such a Tablo (manual recordings?) isn't known
 CLOUD_ONLY = ("This Tablo has no guide of its own (a legacy Tablo without a guide subscription), so "
-              "TabloView shows Tablo's online listings. Recording from them isn't possible in TabloView: "
-              "set recordings in the Tablo app.")
+              "TabloView shows Tablo's online listings. TabloView can't set recordings from them: the Tablo "
+              "records from its own guide, which comes with Tablo's guide subscription.")
 
 # Show categories in the grid -> the Guide's
 _CATEGORY = {"feature-film": "movies", "tv-movie": "movies", "sports-event": "sports", "sports-non-event": "sports"}
